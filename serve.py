@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 LAYOUT = ROOT / "layout.json"
-MODELS = {"new-york-bed.glb", "alex-desk.glb", "nibe-chair.glb", "kivik-sofa.glb", "tv-60.glb", "fiskbo-frame.glb"}
+MODELS = {"alhult-dining.glb", "new-york-bed.glb", "alex-desk.glb", "nibe-chair.glb", "kivik-sofa.glb", "tv-60.glb", "fiskbo-frame.glb"}
 WALL_IDS = {"tv-60.glb", "fiskbo-frame.glb", "fiskbo-frame.glb#bedroom"}
 ADDRESS = ("0.0.0.0", int(os.environ.get("PORT") or 8000))
 HOST = f"{ADDRESS[0]}:{ADDRESS[1]}"
@@ -43,7 +43,7 @@ class Viewer(BaseHTTPRequestHandler):
                 return self.send_error(500, "Check layout.json before editing the layout")
             data = page.replace('id="savedLayout">null', 'id="savedLayout">' + json.dumps(layout)).encode()
             mime = "text/html; charset=utf-8"
-        elif path in ("/nibe-chair.js", "/kivik-sofa.js"):
+        elif path in ("/alhult-dining.js", "/nibe-chair.js", "/kivik-sofa.js"):
             data = (ROOT / path[1:]).read_bytes()
             mime = "text/javascript"
         elif path[1:] in MODELS or path == "/layout.json":

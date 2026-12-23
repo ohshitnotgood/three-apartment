@@ -119,6 +119,7 @@ body.in-room { grid-template-rows:minmax(0,1fr) auto }
 </footer>
 <div id="notice" role="alert">Waiting for the viewer. JavaScript must be enabled to draw the apartment.</div>
 <script src="./nibe-chair.js"></script>
+<script src="./alhult-dining.js"></script>
 <script src="./kivik-sofa.js"></script>
 <script type="application/json" id="savedLayout">null</script>
 <script>
@@ -243,7 +244,9 @@ const tv={id:'tv-60.glb',name:'60″ TV',width:screenWidth+2,height:screenHeight
 const wallItems=[...frames,tv];
 const sofa={id:'kivik-sofa.glb',name:'KIVIK sofa',width:228,length:95,height:83,x:493,z:369,turn:0};
 const bedroomItems=[bed,desk,chair];
-const floorItems=[...bedroomItems,sofa];
+const dining={id:'alhult-dining.glb',name:'ÅLHULT dining set',width:120,length:150,height:94,x:434,z:470,turn:1};
+const livingItems=[sofa,dining];
+const floorItems=[...bedroomItems,...livingItems];
 const furniture=[...floorItems,...wallItems];
 const fileLayout=JSON.parse(byId('savedLayout').textContent);
 const storageKey='apartment-1502:layout:v1';
@@ -296,13 +299,13 @@ function footprint(item,turn=item.turn) {
 // Test the requested centre and the closest edges and corners of obstacles.
 function place(item,x,z,turn=item.turn) {
   const {hx,hz}=footprint(item,turn);
-  const living=item===sofa;
-  const minX=379.8+hx, maxX=(living?717.2:571.2)-hx;
-  const minZ=(living?308.8:771.8)+hz, maxZ=(living?tvWall.z-tv.length*cm:926.2)-hz;
+  const living=livingItems.includes(item);
+  const minX=379.8+hx, maxX=(item===dining?503:living?717.2:571.2)-hx;
+  const minZ=(living?308.8:771.8)+hz, maxZ=(item===dining?575:living?tvWall.z-tv.length*cm:926.2)-hz;
   x=Math.max(minX,Math.min(maxX,x));
   z=Math.max(minZ,Math.min(maxZ,z));
   const xs=[x,minX,maxX], zs=[z,minZ,maxZ];
-  const obstacles=living?[]:bedroomItems.filter(other=>other!==item && Number.isFinite(other.x)).map(other=>{
+  const obstacles=(living?livingItems:bedroomItems).filter(other=>other!==item && Number.isFinite(other.x)).map(other=>{
     const bounds=footprint(other);
     const dx=hx+bounds.hx, dz=hz+bounds.hz;
     xs.push(other.x-dx,other.x+dx);
@@ -310,14 +313,14 @@ function place(item,x,z,turn=item.turn) {
     return {other,dx,dz};
   });
   // The hall cabinets project into the southeast corner of the living room.
-  if (living) {
+  if (item===sofa) {
     xs.push(687-hx);
     zs.push(442-hz);
   }
   let nearest, distance=Infinity;
   for (const a of xs) for (const b of zs) {
     if (a<minX || a>maxX || b<minZ || b>maxZ) continue;
-    if (living && a>687-hx && b>442-hz) continue;
+    if (item===sofa && a>687-hx && b>442-hz) continue;
     if (obstacles.some(({other,dx,dz})=>Math.abs(a-other.x)<dx-1e-7 && Math.abs(b-other.z)<dz-1e-7)) continue;
     const d=Math.hypot(a-x,b-z);
     if (d<distance) { distance=d; nearest=[a,b]; }
@@ -697,6 +700,7 @@ function buildPlan() {
   addFurniture(bed,buildBed(bed.width,bed.length));
   addFurniture(chair,buildNibe());
   addFurniture(sofa,buildKivik());
+  addFurniture(dining,buildAlhult());
   addFurniture(tv,buildWallModel(tv));
   const frameModel=buildWallModel(frame);
   for (const item of frames) addFurniture(item,frameModel);
@@ -775,6 +779,7 @@ place(chair,chair.x,chair.z);
 place(bed,bed.x,bed.z);
 place(desk,desk.x,desk.z);
 place(sofa,sofa.x,sofa.z);
+place(dining,dining.x,dining.z);
 for (const item of wallItems) hangFrame(item,item.y,item[item.wall.along]);
 savedRevision=furnitureRevision;
 const start={x:507, y:58, z:613, angle:0, tilt:65, zoom:1, mode:'pan'};
@@ -784,6 +789,9 @@ if (new URLSearchParams(location.search).has('bed')) {
 }
 if (new URLSearchParams(location.search).has('sofa')) {
   Object.assign(view,{x:sofa.x,y:21,z:sofa.z,angle:30+sofa.turn*90,tilt:58,zoom:4});
+}
+if (new URLSearchParams(location.search).has('dining')) {
+  Object.assign(view,{x:dining.x,y:23,z:dining.z,angle:195,tilt:49,zoom:5});
 }
 function focusTV() {
   Object.assign(view,{x:tv.x,y:tv.y,z:tv.z,angle:222,tilt:32,zoom:5});
@@ -1358,7 +1366,7 @@ function checkViewer() {
     return hash;
   }
   const originalTV={...tv};
-  const originalSofa={...sofa};
+  const originalSofa={...sofa}, originalDining={...dining};
   const originalFrame={...frame}, originalBedroom={...bedroomFrame};
   const originalBed={...bed}, originalDesk={...desk}, originalChair={...chair};
   try {
@@ -1424,6 +1432,11 @@ function checkViewer() {
     assert(selected===sofa && sofa.x>originalSofa.x,'Sofa drag failed');
     byId('turnFurniture').click();
     assert(sofa.turn===1 && sofa.z-footprint(sofa).hz>=308.8,'Sofa rotation failed');
+    Object.assign(view,{x:dining.x,y:75*cm,z:dining.z,angle:0,tilt:90,zoom:3});
+    drag(15,0,true);
+    assert(selected===dining && dining.x>originalDining.x,'Dining set drag failed');
+    byId('turnFurniture').click();
+    assert(dining.turn===2,'Dining set rotation failed');
     focusFrame();
     drag(0,0,true);
     assert(selected===frame && !furnitureTools.hidden,'Frame selection failed');
@@ -1459,12 +1472,12 @@ function checkViewer() {
     Object.assign(view,{x:365,z:400});
     doubleClickCenter();
     assert(!overhead,'Wall opened room view');
-    Object.assign(view,{x:457,z:443,tilt:72,angle:25});
+    Object.assign(view,{x:555,z:425,tilt:72,angle:25});
     const previousView={...view};
     // MouseEvent truncates fractional client coordinates on odd-sized canvases.
     const pixelTolerance=2/units();
     doubleClickCenter();
-    assert(overhead && view.y===170*cm && Math.hypot(view.x-457,view.z-443)<pixelTolerance,
+    assert(overhead && view.y===170*cm && Math.hypot(view.x-555,view.z-425)<pixelTolerance,
       'Floor pick failed at '+[view.x,view.y,view.z].join(', '));
     const standing={...view};
     last=sample();
@@ -1479,6 +1492,7 @@ function checkViewer() {
   } finally {
     leaveRoom();
     hangFrame(tv,originalTV.y,originalTV.x,originalTV.turn);
+    place(dining,originalDining.x,originalDining.z,originalDining.turn);
     place(sofa,originalSofa.x,originalSofa.z,originalSofa.turn);
     hangFrame(bedroomFrame,originalBedroom.y,originalBedroom.x,originalBedroom.turn);
     hangFrame(frame,originalFrame.y,originalFrame.z,originalFrame.turn);
