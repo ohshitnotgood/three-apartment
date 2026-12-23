@@ -1,6 +1,7 @@
-"""Run python3 serve.py for automatic layout.json saves on localhost."""
+"""Run python3 serve.py on all IPv4 interfaces using PORT (default 8000)."""
 import json
 import math
+import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -9,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 LAYOUT = ROOT / "layout.json"
 MODELS = {"new-york-bed.glb", "alex-desk.glb", "nibe-chair.glb", "kivik-sofa.glb", "tv-60.glb", "fiskbo-frame.glb"}
 WALL_IDS = {"tv-60.glb", "fiskbo-frame.glb", "fiskbo-frame.glb#bedroom"}
-ADDRESS = ("127.0.0.1", 8000)
+ADDRESS = ("0.0.0.0", int(os.environ.get("PORT") or 8000))
 HOST = f"{ADDRESS[0]}:{ADDRESS[1]}"
 
 
@@ -61,7 +62,7 @@ class Viewer(BaseHTTPRequestHandler):
         if self.path != "/layout.json":
             return self.send_error(404)
         host = self.headers.get("Host")
-        if host not in (HOST, f"localhost:{ADDRESS[1]}") or self.headers.get("Origin") != f"http://{host}":
+        if not host or self.headers.get("Origin") not in (f"http://{host}", f"https://{host}"):
             return self.send_error(403)
         if self.headers.get_content_type() != "application/json":
             return self.send_error(415)
