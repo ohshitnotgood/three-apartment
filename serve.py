@@ -2,28 +2,59 @@
 import json
 import math
 import os
+import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parent
 LAYOUT = ROOT / "layout.json"
-MODELS = {"lindbyn-mirror.glb", "alhult-dining.glb", "new-york-bed.glb", "alex-desk.glb", "nibe-chair.glb", "kivik-sofa.glb", "tv-60.glb", "fiskbo-frame.glb"}
-WALL_IDS = {"lindbyn-mirror.glb", "tv-60.glb", "fiskbo-frame.glb", "fiskbo-frame.glb#bedroom"}
+CATALOG = ROOT / "assets.js"
+PREFIX = "const assetIds = "
+
+
+def register_assets():
+    # Use a plain script so opening index.html directly works offline too.
+    assets = json.loads(CATALOG.read_text().removeprefix(PREFIX).rstrip(";\n"))
+    files = sorted(path.name for path in ROOT.glob("*.glb") if path.is_file())
+    missing = [name for name in files if name not in assets]
+    if missing:
+        assets.update({name: str(uuid4()) for name in missing})
+        temp = CATALOG.with_suffix(".js.tmp")
+        temp.write_text(PREFIX + json.dumps(assets, indent=2) + ";\n")
+        temp.replace(CATALOG)
+    return {name: assets[name] for name in files}
+
+
+MODELS = register_assets()
+WALL_ASSETS = {MODELS[name] for name in ("lindbyn-mirror.glb", "tv-60.glb", "fiskbo-frame.glb")}
 ADDRESS = ("0.0.0.0", int(os.environ.get("PORT") or 8000))
 HOST = f"{ADDRESS[0]}:{ADDRESS[1]}"
 
 
 def validate(layout):
-    if not isinstance(layout, dict) or layout.keys() != MODELS | WALL_IDS:
-        raise ValueError("Expected all model IDs")
-    for model, pose in layout.items():
+    if not isinstance(layout, dict) or not layout:
+        raise ValueError("Expected a map of instances")
+    for key, pose in layout.items():
+        uid = UUID(key)
+        if uid.version != 4 or str(uid) != key or not isinstance(pose, dict):
+            raise ValueError("Invalid instance")
+        asset = pose.get("asset")
+        if asset not in MODELS.values():
+            raise ValueError("Unknown asset")
         fields = {"x", "z", "rotation"}
-        if model in WALL_IDS:
+        extra = {"asset"}
+        if asset in WALL_ASSETS:
             fields.add("y")
-        if not isinstance(pose, dict) or pose.keys() != fields:
+            extra.add("wall")
+            wall = pose.get("wall")
+            if not isinstance(wall, str) or not re.fullmatch(r"[xz]:\d+:-?1:\d+:\d+", wall):
+                raise ValueError("Invalid wall")
+        if pose.keys() != fields | extra:
             raise ValueError("Invalid pose")
-        for value in pose.values():
+        for field in fields:
+            value = pose[field]
             if type(value) not in (int, float) or not math.isfinite(value):
                 raise ValueError("Invalid number")
         if pose["rotation"] not in (0, 90, 180, 270):
@@ -34,6 +65,8 @@ class Viewer(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path in ("/", "/index.html", "/apartment.html"):
+            # Discover new project files when the viewer is reloaded.
+            MODELS.update(register_assets())
             # Embed a fresh snapshot so no drag can race an async initial load.
             page = (ROOT / "index.html").read_text()
             try:
@@ -43,7 +76,7 @@ class Viewer(BaseHTTPRequestHandler):
                 return self.send_error(500, "Check layout.json before editing the layout")
             data = page.replace('id="savedLayout">null', 'id="savedLayout">' + json.dumps(layout)).encode()
             mime = "text/html; charset=utf-8"
-        elif path in ("/alhult-dining.js", "/nibe-chair.js", "/kivik-sofa.js"):
+        elif path in ("/assets.js", "/alhult-dining.js", "/nibe-chair.js", "/kivik-sofa.js"):
             data = (ROOT / path[1:]).read_bytes()
             mime = "text/javascript"
         elif path[1:] in MODELS or path == "/layout.json":
@@ -68,7 +101,7 @@ class Viewer(BaseHTTPRequestHandler):
             return self.send_error(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 4096:
+            if not 0 < size <= 1024 * 1024:
                 return self.send_error(413)
             layout = json.loads(self.rfile.read(size))
             validate(layout)

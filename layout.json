@@ -1,51 +1,64 @@
 {
-  "new-york-bed.glb": {
+  "811a181c-6924-4a06-b54b-63cc339ce324": {
+    "asset": "89fc2a5f-2195-4cb2-8104-e5c6e4c37170",
     "x": 448.3797278198892,
     "z": 812.28,
     "rotation": 180
   },
-  "alex-desk.glb": {
+  "87c105c2-5da5-4e54-89ee-30da9bdfaeb2": {
+    "asset": "6c7d4797-d8f1-4506-9555-ffb9925c3e5d",
     "x": 540.84,
     "z": 905.96,
     "rotation": 0
   },
-  "nibe-chair.glb": {
+  "9bf7362b-5e52-487c-87c1-393c1b5fdf9c": {
+    "asset": "3acc6c55-6d36-46cb-b5ec-5b46eb4f16e9",
     "x": 539.8019670775233,
     "z": 868.01,
     "rotation": 0
   },
-  "kivik-sofa.glb": {
+  "bae5e276-a78c-4d48-893f-4e8875c3e94b": {
+    "asset": "3bcc0237-12da-4844-bb50-804673360cda",
     "x": 552.7382574194692,
     "z": 355.079123717583,
     "rotation": 0
   },
-  "alhult-dining.glb": {
+  "45bcee90-62cf-4b28-a034-24b16f6c9988": {
+    "asset": "61d876b4-68af-46c1-a0c8-06dbdbc55d72",
     "x": 417.75,
     "z": 417.9281519417389,
     "rotation": 90
   },
-  "fiskbo-frame.glb": {
+  "2233b8ff-7b62-4c94-8cec-a5b599f7dc3b": {
+    "asset": "cc9564f8-8154-4366-b8e9-96203f3b8da5",
     "x": 609,
     "y": 94.57293488646039,
     "z": 564.9777553233654,
-    "rotation": 90
+    "rotation": 90,
+    "wall": "z:609:1:487:683"
   },
-  "fiskbo-frame.glb#bedroom": {
+  "ff13331d-167e-484d-bdc0-b95780c29d36": {
+    "asset": "cc9564f8-8154-4366-b8e9-96203f3b8da5",
     "x": 418.58343662337074,
     "y": 93.25946929370247,
     "z": 771,
-    "rotation": 90
+    "rotation": 90,
+    "wall": "x:771:1:379:621"
   },
-  "lindbyn-mirror.glb": {
-    "x": 669,
-    "y": 75.9,
-    "z": 801,
-    "rotation": 0
-  },
-  "tv-60.glb": {
+  "4e7266ee-9f90-4a17-8795-5c308ccd3ab6": {
+    "asset": "d6fc5973-92fc-4234-aa20-f29a2185a2fb",
     "x": 555.6907266461528,
     "y": 68.18102168294833,
     "z": 481,
-    "rotation": 0
+    "rotation": 0,
+    "wall": "x:481:-1:504:609"
+  },
+  "b7b388a3-bd93-4768-9a06-744602a966c4": {
+    "asset": "a7ac7300-d2f0-4804-910f-889894ebbcce",
+    "x": 532.6041736034574,
+    "y": 76.99886532542332,
+    "z": 771,
+    "rotation": 0,
+    "wall": "x:771:1:379:621"
   }
 }

@@ -19,13 +19,14 @@ canvas { display:block; width:100%; height:100%; min-width:0; min-height:0; touc
 canvas:active { cursor:grabbing }
 canvas[data-action="rotate"] { cursor:move }
 canvas[data-action="furniture"] { cursor:grabbing }
-#furnitureTools { position:fixed; z-index:2; background:var(--paper); border:1px solid #193f3b40;
+#pasteTools, #furnitureTools { position:fixed; z-index:2; background:var(--paper); border:1px solid #193f3b40;
   border-radius:16px; padding:9px 12px; font-size:13px; max-width:calc(100vw - 16px) }
 #furnitureTools strong { font-size:14px }
 #furnitureTools p { margin:5px 0 0 }
-#furnitureTools .group { gap:12px }
-#furnitureTools button { height:34px; font-size:13px; color:white; background:var(--ink) }
-#furnitureTools button:hover { background:#30625d }
+#furnitureTools .group { flex-wrap:wrap; gap:6px }
+#pasteTools:not([hidden]) { display:flex; align-items:center; gap:6px }
+#pasteTools button, #furnitureTools button { height:34px; font-size:13px; color:white; background:var(--ink) }
+#pasteTools button:hover, #furnitureTools button:hover { background:#30625d }
 footer { display:grid; justify-items:center; gap:10px; padding:8px 8px 18px; user-select:none }
 nav,.group { display:flex; align-items:center; gap:4px }
 nav { background:var(--paper); border-radius:28px; border:1px solid #193f3b26;
@@ -34,6 +35,7 @@ nav { background:var(--paper); border-radius:28px; border:1px solid #193f3b26;
 button { display:grid; place-items:center; background:transparent; color:inherit; border:0; cursor:pointer;
   min-width:40px; height:40px; border-radius:24px; font:600 14px system-ui; padding:0 12px }
 button:hover { background:#e8eee9 }
+button[hidden] { display:none }
 button[aria-pressed="true"] { background:var(--ink); color:white }
 .symbol { font-size:21px; font-weight:400; padding:0 }
 input { width:clamp(74px,8vw,130px); accent-color:var(--ink); cursor:pointer; margin:0 4px; touch-action:none }
@@ -84,9 +86,16 @@ body.in-room { grid-template-rows:minmax(0,1fr) auto }
 <div id="furnitureTools" role="group" aria-label="Furniture controls" hidden>
   <div class="group">
     <strong><span id="pieceName"></span> · <span id="furnitureAngle" aria-live="polite">0°</span></strong>
+    <button id="cutFurniture">Cut</button>
+    <button id="copyFurniture">Copy</button>
     <button id="turnFurniture" aria-label="Rotate clockwise by 90 degrees">↻ Rotate 90°</button>
   </div>
   <p id="pieceInfo"></p>
+</div>
+<div id="pasteTools" role="group" aria-label="Clipboard" hidden>
+  <span id="pasteQuestion" aria-live="polite"></span>
+  <button id="pasteFurniture">Paste</button>
+  <button id="cancelPaste">Cancel</button>
 </div>
 <footer>
 <button id="leaveRoom" title="Return to the floor plan (Escape)">Floor plan · Esc</button>
@@ -118,6 +127,7 @@ body.in-room { grid-template-rows:minmax(0,1fr) auto }
 <p id="hint">Drag to pan · Shift-drag to rotate · Scroll or pinch to zoom</p>
 </footer>
 <div id="notice" role="alert">Waiting for the viewer. JavaScript must be enabled to draw the apartment.</div>
+<script src="./assets.js"></script>
 <script src="./nibe-chair.js"></script>
 <script src="./alhult-dining.js"></script>
 <script src="./kivik-sofa.js"></script>
@@ -210,13 +220,13 @@ function buildBed(width, length) {
 }
 
 const cm=metre/100;
-const bed={id:'new-york-bed.glb',name:'Bed',width:140,length:160,height:75,x:(379+572)/2,z:772.5+160*cm/2,turn:0};
+const bed={id:'811a181c-6924-4a06-b54b-63cc339ce324',asset:assetIds['new-york-bed.glb'],name:'Bed',width:140,length:160,height:75,x:(379+572)/2,z:772.5+160*cm/2,turn:0};
 const monitorUnit=27*2.54/Math.hypot(16,9);
 const monitorWidth=16*monitorUnit, monitorHeight=9*monitorUnit;
-const desk={id:'alex-desk.glb',name:'Desk',width:120,length:80,height:108+monitorHeight/2+.6,turn:0};
+const desk={id:'87c105c2-5da5-4e54-89ee-30da9bdfaeb2',asset:assetIds['alex-desk.glb'],name:'Desk',width:120,length:80,height:108+monitorHeight/2+.6,turn:0};
 desk.x=571.2-desk.width*cm/2;
 desk.z=926.2-desk.length*cm/2;
-const chair={id:'nibe-chair.glb',name:'NIBE chair',width:70,length:70,height:126,turn:0};
+const chair={id:'9bf7362b-5e52-487c-87c1-393c1b5fdf9c',asset:assetIds['nibe-chair.glb'],name:'NIBE chair',width:70,length:70,height:126,turn:0};
 function faceDesk() {
   const gap=(desk.length/2+chair.length/2+5)*cm;
   chair.turn=desk.turn;
@@ -229,54 +239,70 @@ let selected=null, furnitureRevision=0;
 const checking=new URLSearchParams(location.search).has('check');
 // East-facing partition opposite the entrance, between the return and bathroom trim.
 const hallWall={along:"z",x:609,start:487,end:681,bottom:4.5,top:2.5*metre};
-const frame={id:'fiskbo-frame.glb',name:'FISKBO',width:53,height:73,length:1,
+const frame={id:'2233b8ff-7b62-4c94-8cec-a5b599f7dc3b',asset:assetIds['fiskbo-frame.glb'],name:'FISKBO',width:53,height:73,length:1,
   wall:hallWall,x:hallWall.x,y:150*cm,z:(540+587)/2,turn:0};
 const bedroomWall={along:"x",z:771,start:379,end:619,bottom:bed.height*cm,top:2.5*metre};
-const bedroomFrame={...frame,id:'fiskbo-frame.glb#bedroom',wall:bedroomWall,
+const bedroomFrame={...frame,id:'ff13331d-167e-484d-bdc0-b95780c29d36',asset:assetIds['fiskbo-frame.glb'],wall:bedroomWall,
   x:bed.x,z:bedroomWall.z,turn:1};
 const frames=[frame,bedroomFrame];
 // A 60-inch diagonal measures the active 16:9 glass, excluding the bezel.
 const screenUnit=60*2.54/Math.hypot(16,9);
 const screenWidth=16*screenUnit, screenHeight=9*screenUnit;
 const tvWall={along:'x',z:481,normal:-1,start:504,end:609,bottom:4.5,top:2.5*metre};
-const tv={id:'tv-60.glb',name:'60″ TV',width:screenWidth+2,height:screenHeight+2,length:8,
+const tv={id:'4e7266ee-9f90-4a17-8795-5c308ccd3ab6',asset:assetIds['tv-60.glb'],name:'60″ TV',width:screenWidth+2,height:screenHeight+2,length:8,
   wall:tvWall,x:556.5,y:110*cm,z:tvWall.z,turn:0};
 // Short west-facing return between the bedroom and walk-in closet doors.
 const mirrorWall={along:'z',x:669,normal:-1,start:771,end:831,bottom:4.5,top:2.5*metre};
-const mirror={id:'lindbyn-mirror.glb',name:'LINDBYN mirror',width:110,height:110,length:3,
+const mirror={id:'b7b388a3-bd93-4768-9a06-744602a966c4',asset:assetIds['lindbyn-mirror.glb'],name:'LINDBYN mirror',width:110,height:110,length:3,
   wall:mirrorWall,x:mirrorWall.x,y:150*cm,z:801,turn:0};
 const wallItems=[...frames,tv,mirror];
-const sofa={id:'kivik-sofa.glb',name:'KIVIK sofa',width:228,length:95,height:83,x:493,z:369,turn:0};
-const bedroomItems=[bed,desk,chair];
-const dining={id:'alhult-dining.glb',name:'ÅLHULT dining set',width:120,length:150,height:94,x:434,z:470,turn:1};
-const livingItems=[sofa,dining];
-const floorItems=[...bedroomItems,...livingItems];
+const sofa={id:'bae5e276-a78c-4d48-893f-4e8875c3e94b',asset:assetIds['kivik-sofa.glb'],name:'KIVIK sofa',width:228,length:95,height:83,x:493,z:369,turn:0};
+const dining={id:'45bcee90-62cf-4b28-a034-24b16f6c9988',asset:assetIds['alhult-dining.glb'],name:'ÅLHULT dining set',width:120,length:150,height:94,x:434,z:470,turn:1};
+const floorItems=[bed,desk,chair,sofa,dining];
 const furniture=[...floorItems,...wallItems];
 const fileLayout=JSON.parse(byId('savedLayout').textContent);
 const storageKey='apartment-1502:layout:v1';
 let saveQueue=Promise.resolve(), savedRevision=0;
 
+const wallFaces=new Map(), wallSurfaces=new Map();
+const originals=new Map(furniture.map(item=>[item.id,item]));
+const templates=new Map();
+for (const item of furniture) if (!templates.has(item.asset)) templates.set(item.asset,item);
+
 function restoreLayout() {
   if (checking) return;
   const layout=fileLayout ?? JSON.parse(localStorage.getItem(storageKey));
   if (!layout) return;
-  // Restore all centres before collision checks, even if they swapped sides.
-  for (const item of furniture) {
-    if (item===chair && !layout[chair.id]) faceDesk();
-    const {x,y,z,rotation}=layout[item.id] ?? {};
-    if (item===bedroomFrame && !layout[item.id]) item.x=bed.x;
+  const copies=[];
+  const legacy=Object.keys(layout).some(key=>key.endsWith('.glb'));
+  for (const [id,pose] of Object.entries(layout)) {
+    const source=templates.get(pose.asset ?? assetIds[id.split('#')[0]]);
+    if (!source) continue;
+    const item=legacy ? (id.includes('#')?bedroomFrame:source) : originals.get(id) ?? {...source,id};
+    if (item.asset!==source.asset) continue;
+    const {x,y,z,rotation}=pose;
+    if (item.wall && !legacy) {
+      if (!wallSurfaces.has(pose.wall)) continue;
+      item.wall=wallSurfaces.get(pose.wall);
+    }
     if (item.wall && Number.isFinite(y)) item.y=y;
     if (Number.isFinite(x) && Number.isFinite(z) && [0,90,180,270].includes(rotation)) {
       Object.assign(item,{x,z,turn:rotation/90});
+      if (!originals.has(item.id)) copies.push(item);
     }
   }
+  appendInstances(copies);
+}
+
+function serializeLayout() {
+  return JSON.stringify(Object.fromEntries(furniture.map(({id,asset,x,y,z,turn,wall})=>
+    [id,{asset,x,y,z,rotation:turn*90,wall:wall?.key}])));
 }
 
 function saveLayout() {
   if (checking || savedRevision===furnitureRevision) return;
   savedRevision=furnitureRevision;
-  const body=JSON.stringify(Object.fromEntries(furniture.map(({id,x,y,z,turn})=>
-    [id,{x,y,z,rotation:turn*90}])));
+  const body=serializeLayout();
   if (!fileLayout) {
     try { localStorage.setItem(storageKey,body); }
     catch { warnLayout('Browser storage unavailable. Layout was not saved.'); }
@@ -284,7 +310,7 @@ function saveLayout() {
   }
   // Serialize quick consecutive rotations so an older write cannot win.
   saveQueue=saveQueue.then(async ()=>{
-    const response=await fetch('/layout.json',{method:'PUT',keepalive:true,
+    const response=await fetch('/layout.json',{method:'PUT',keepalive:body.length<65536,
       headers:{'Content-Type':'application/json'},body});
     if (!response.ok) throw Error();
   }).catch(()=>warnLayout('Could not save layout.json. Check that serve.py is running.'));
@@ -300,37 +326,59 @@ function footprint(item,turn=item.turn) {
           hz:(turn%2?item.width:item.length)*cm/2};
 }
 
-// Test the requested centre and the closest edges and corners of obstacles.
-function place(item,x,z,turn=item.turn) {
+// Usable floor rectangles in plan units. Overlaps allow movement across seams
+// in the open kitchen, hall and bedrooms without crossing a wall or cabinet.
+const floorAreas=[
+  [379.8,308.8,717.2,442],[379.8,308.8,687,477],
+  [379.8,308.8,503,575],[379.8,308.8,437,606],
+  [379.8,519,602,575],[609.8,442,687,621],[609.8,536,717,621],[609.8,517,668.2,764],
+  [306.8,647.8,494,764.2],[379.8,614,480,764.2],[306.8,696,510,764.2],
+  [379.8,771.8,571.2,926.2],[379.8,771.8,668.2,830.2],[610,837,668,926],
+  [562,614,602,732],[554,654,602,692],[542,679,602,732],
+  [288,784,360,917]
+];
+
+function nearestFit(x,z,hx,hz,areas,obstacles) {
+  let best, distance=Infinity;
+  for (const [left,top,right,bottom] of areas) {
+    if (left+hx>right-hx || top+hz>bottom-hz) continue;
+    const xs=[x,left+hx,right-hx], zs=[z,top+hz,bottom-hz];
+    for (const [u,v,w,h] of obstacles) {
+      xs.push(u-w-hx,u+w+hx);
+      zs.push(v-h-hz,v+h+hz);
+    }
+    for (const a of xs) for (const b of zs) {
+      if (a<left+hx || a>right-hx || b<top+hz || b>bottom-hz) continue;
+      const d=(a-x)**2+(b-z)**2;
+      if (d>=distance || obstacles.some(([u,v,w,h])=>
+        Math.abs(a-u)<w+hx-1e-6 && Math.abs(b-v)<h+hz-1e-6)) continue;
+      distance=d;
+      best=[a,b];
+    }
+  }
+  return best;
+}
+
+function floorFit(item,x,z,turn,drag=false) {
   const {hx,hz}=footprint(item,turn);
-  const living=livingItems.includes(item);
-  const minX=379.8+hx, maxX=(item===dining?503:living?717.2:571.2)-hx;
-  const minZ=(living?308.8:771.8)+hz, maxZ=(item===dining?575:living?tvWall.z-tv.length*cm:926.2)-hz;
-  x=Math.max(minX,Math.min(maxX,x));
-  z=Math.max(minZ,Math.min(maxZ,z));
-  const xs=[x,minX,maxX], zs=[z,minZ,maxZ];
-  const obstacles=(living?livingItems:bedroomItems).filter(other=>other!==item && Number.isFinite(other.x)).map(other=>{
+  const obstacles=floorItems.filter(other=>other.id!==item.id).map(other=>{
     const bounds=footprint(other);
-    const dx=hx+bounds.hx, dz=hz+bounds.hz;
-    xs.push(other.x-dx,other.x+dx);
-    zs.push(other.z-dz,other.z+dz);
-    return {other,dx,dz};
+    return [other.x,other.z,bounds.hx,bounds.hz];
   });
-  // The hall cabinets project into the southeast corner of the living room.
-  if (item===sofa) {
-    xs.push(687-hx);
-    zs.push(442-hz);
-  }
-  let nearest, distance=Infinity;
-  for (const a of xs) for (const b of zs) {
-    if (a<minX || a>maxX || b<minZ || b>maxZ) continue;
-    if (item===sofa && a>687-hx && b>442-hz) continue;
-    if (obstacles.some(({other,dx,dz})=>Math.abs(a-other.x)<dx-1e-7 && Math.abs(b-other.z)<dz-1e-7)) continue;
-    const d=Math.hypot(a-x,b-z);
-    if (d<distance) { distance=d; nearest=[a,b]; }
-  }
-  if (!nearest) return;
-  [x,z]=nearest;
+  const areas=floorAreas.filter(([a,b,c,d])=>drag
+    ? item.x>=a && item.x<=c && item.z>=b && item.z<=d
+    : x>=a && x<=c && z>=b && z<=d);
+  return nearestFit(x,z,hx,hz,areas,obstacles);
+}
+
+function place(item,x,z,turn=item.turn) {
+  // Keep a drag on the current floor even if the pointer crosses a wall.
+  const fit=floorFit(item,x,z,turn,true);
+  if (!fit) return;
+  setFloorPose(item,...fit,turn);
+}
+
+function setFloorPose(item,x,z,turn=item.turn) {
   Object.assign(item,{x,z,turn});
   const c=[1,0,-1,0][turn],s=[0,1,0,-1][turn];
   const local=item.local;
@@ -442,14 +490,28 @@ function frameExtents(item,turn=item.turn) {
   return {hx:item.length*cm/2,hy,hz:item.length*cm/2,['h'+item.wall.along]:halfWidth};
 }
 
+function wallFit(item,y,position,turn) {
+  const {wall}=item;
+  const {hx,hy,hz}=frameExtents(item,turn);
+  const obstacles=wallItems.filter(other=>other.id!==item.id && other.wall===wall).map(other=>{
+    const bounds=frameExtents(other);
+    return [other[wall.along],other.y,bounds['h'+wall.along],bounds.hy];
+  });
+  return nearestFit(position,y,wall.along==='x'?hx:hz,hy,
+    [[wall.start,wall.bottom,wall.end,wall.top]],obstacles);
+}
+
 function hangFrame(item,y,position,turn=item.turn) {
+  const fit=wallFit(item,y,position,turn);
+  if (!fit) return;
+  setWallPose(item,fit[1],fit[0],turn);
+}
+
+function setWallPose(item,y,centre,turn=item.turn) {
   const {wall,local}=item;
   const normal=wall.normal ?? 1;
   const horizontal=wall.along==='x';
-  const {hx,hy,hz}=frameExtents(item,turn);
-  const half=horizontal?hx:hz;
-  item.y=Math.max(wall.bottom+hy,Math.min(wall.top-hy,y));
-  const centre=Math.max(wall.start+half,Math.min(wall.end-half,position));
+  item.y=y;
   item.x=horizontal?centre:wall.x;
   item.z=horizontal?wall.z:centre;
   item.turn=turn;
@@ -524,8 +586,36 @@ function buildPlan() {
     const along=rgb(plaster,.93), across=rgb(plaster,.84);
     face([x,high,z],[X,high,z],[X,high,Z],[x,high,Z],rgb(0xfffdf8));
     if (low>0) face([x,low,z],[X,low,z],[X,low,Z],[x,low,Z],across);
-    for (const v of [z,Z]) face([x,low,v],[X,low,v],[X,high,v],[x,high,v],along);
-    for (const u of [x,X]) face([u,low,z],[u,low,Z],[u,high,Z],[u,high,z],across);
+    for (const v of [z,Z]) {
+      if (high===wallHeight && low===-1) registerFace('x',v,v===z?-1:1,x,X);
+      face([x,low,v],[X,low,v],[X,high,v],[x,high,v],along);
+    }
+    for (const u of [x,X]) {
+      if (high===wallHeight && low===-1) registerFace('z',u,u===x?-1:1,z,Z);
+      face([u,low,z],[u,low,Z],[u,high,Z],[u,high,z],across);
+    }
+  }
+  // Split a continuous face wherever another partition meets it. Only solid
+  // vertical wall triangles receive IDs, never glazing, trim or wall tops.
+  function registerFace(along,plane,normal,start,end) {
+    const fixed=along==='x'?'z':'x';
+    let spans=[[start,end]];
+    for (const [x,z,X,Z] of walls) {
+      const [a,b,c,d]=along==='x'?[x,z,X,Z]:[z,x,Z,X];
+      if (plane+normal*.1<b || plane+normal*.1>d) continue;
+      spans=spans.flatMap(([lo,hi])=>[[lo,Math.min(a,hi)],[Math.max(c,lo),hi]].filter(([l,h])=>l<h));
+    }
+    const surfaces=spans.map(([lo,hi])=>{
+      const key=[along,plane,normal,lo,hi].join(':');
+      const wall=[hallWall,bedroomWall,tvWall,mirrorWall].find(w=>
+        w.along===along && w[fixed]===plane && (w.normal??1)===normal && w.start===lo) ??
+        {along,[fixed]:plane,normal,start:lo,end:hi,bottom:4.5,top:wallHeight};
+      wall.key=key;
+      wallSurfaces.set(key,wall);
+      return wall;
+    });
+    wallFaces.set(positions.length,surfaces);
+    wallFaces.set(positions.length+9,surfaces);
   }
   for (const rect of walls) partition(...rect);
   // Skirting follows the inside faces of the walls, stopping at doorways.
@@ -809,16 +899,38 @@ function makeFloor(surfaces) {
 }
 
 const mesh=buildPlan();
+// Insert additional instances before the fixed floor, glass and ceiling groups.
+// Local geometry is shared, world positions are independent.
+function appendInstances(items) {
+  if (!items.length) return;
+  const size=items.reduce((sum,item)=>sum+item.local.length,0);
+  const start=mesh.floorStart;
+  for (const key of ['xyz','rgb']) {
+    const old=mesh[key], next=new Float32Array(old.length+size);
+    next.set(old.subarray(0,start));
+    next.set(old.subarray(start),start+size);
+    mesh[key]=next;
+  }
+  let cursor=start;
+  for (const item of items) {
+    const source=templates.get(item.asset);
+    item.start=cursor;
+    mesh.rgb.copyWithin(cursor,source.start,source.start+item.local.length);
+    cursor+=item.local.length;
+    if (source===mirror) {
+      item.glassStart=item.start+mirror.glassStart-mirror.start;
+      item.end=cursor;
+    }
+    furniture.push(item);
+    (item.wall?wallItems:floorItems).push(item);
+  }
+  for (const key of ['floorStart','glassStart','ceilingStart']) mesh[key]+=size;
+}
 byId('notice').hidden=true;
 try { restoreLayout(); }
 catch { warnLayout('Could not read the saved layout. Using the default positions.'); }
-// Resolve the new chair first to preserve existing bed and desk layouts.
-place(chair,chair.x,chair.z);
-place(bed,bed.x,bed.z);
-place(desk,desk.x,desk.z);
-place(sofa,sofa.x,sofa.z);
-place(dining,dining.x,dining.z);
-for (const item of wallItems) hangFrame(item,item.y,item[item.wall.along]);
+for (const item of floorItems) setFloorPose(item,item.x,item.z);
+for (const item of wallItems) setWallPose(item,item.y,item[item.wall.along]);
 savedRevision=furnitureRevision;
 const start={x:507, y:58, z:613, angle:0, tilt:65, zoom:1, mode:'pan'};
 const view={...start};
@@ -882,13 +994,16 @@ const roomFov=68, nearPlane=cm;
 let overhead=null;
 
 // Reflect the room through the glass plane, excluding the wall behind it.
-const mirrorX=mesh.xyz[mirror.glassStart];
-function facesMirror(back) {
-  return overhead ? view.x<mirrorX : back[0]<-.01;
+function mirrorPlane(item,back) {
+  const axis=item.wall.along==='x'?2:0;
+  const coord=axis?'z':'x';
+  const normal=item.wall.normal??1;
+  const plane=mesh.xyz[item.glassStart+axis];
+  const visible=(overhead?view[coord]-plane:back[axis])*normal>.01;
+  return {axis,coord,normal,plane,visible:visible && plane!==0};
 }
 
-function threeRenderer(T) {
-  const renderer=new T.WebGLRenderer({alpha:true,antialias:true});
+function threeRenderer(T,renderer=new T.WebGLRenderer({alpha:true,antialias:true})) {
   renderer.outputColorSpace=T.LinearSRGBColorSpace;
   const scene=new T.Scene();
   const geometry=new T.BufferGeometry();
@@ -908,17 +1023,22 @@ function threeRenderer(T) {
     uv[i/3*2+1]=(mesh.xyz[i+2]-map.originZ)*map.density/map.height;
   }
   geometry.setAttribute('uv',new T.BufferAttribute(uv,2));
-  geometry.addGroup(0,mirror.glassStart/3,0);
-  geometry.addGroup(mirror.glassStart/3,(mirror.end-mirror.glassStart)/3,3);
-  geometry.addGroup(mirror.end/3,(mesh.floorStart-mirror.end)/3,0);
+  const mirrors=wallItems.filter(item=>item.asset===mirror.asset);
+  let cursor=0;
+  mirrors.forEach((item,i)=>{
+    geometry.addGroup(cursor/3,(item.glassStart-cursor)/3,0);
+    geometry.addGroup(item.glassStart/3,(item.end-item.glassStart)/3,3+i);
+    cursor=item.end;
+  });
+  geometry.addGroup(cursor/3,(mesh.floorStart-cursor)/3,0);
   geometry.addGroup(mesh.floorStart/3,(mesh.glassStart-mesh.floorStart)/3,1);
   geometry.addGroup(mesh.glassStart/3,(mesh.ceilingStart-mesh.glassStart)/3,2);
   geometry.addGroup(mesh.ceilingStart/3,(mesh.xyz.length-mesh.ceilingStart)/3,0);
   const surface={vertexColors:true,side:T.DoubleSide};
   const glass=new T.MeshBasicMaterial({...surface,transparent:true,opacity:.32,depthWrite:false});
   glass.forceSinglePass=true;
-  const reflection=new T.WebGLRenderTarget(1,1);
-  const mirrorMaterial=new T.ShaderMaterial({
+  const targets=mirrors.map(()=>new T.WebGLRenderTarget(1,1));
+  const materials=targets.map(reflection=>new T.ShaderMaterial({
     side:T.DoubleSide,
     uniforms:{image:{value:reflection.texture},size:{value:new T.Vector2()}},
     vertexShader:'void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
@@ -929,20 +1049,19 @@ function threeRenderer(T) {
         vec4 reflected=texture2D(image,gl_FragCoord.xy/size);
         gl_FragColor=vec4(mix(vec3(.78,.83,.85),reflected.rgb,.89*reflected.a),1.);
       }`
-  });
-  const clip=[new T.Plane(new T.Vector3(1,0,0),-mirrorX-.01)];
+  }));
   const room=new T.Mesh(geometry,[
     new T.MeshBasicMaterial(surface),
-    new T.MeshBasicMaterial({...surface,map:texture}),glass,mirrorMaterial
+    new T.MeshBasicMaterial({...surface,map:texture}),glass,...materials
   ]);
   scene.add(room);
   const planCamera=new T.OrthographicCamera(-1,1,1,-1,1,6000);
   const roomCamera=new T.PerspectiveCamera(roomFov,1,nearPlane,1500);
-  renderer.domElement.addEventListener('webglcontextlost',()=>{
+  renderer.domElement.onwebglcontextlost=()=>{
     gpu=null;
     requestDraw();
-  });
-  return (w,h,k)=>{
+  };
+  function render(w,h,k) {
     if (uploadedRevision!==furnitureRevision) {
       position.needsUpdate=true;
       uploadedRevision=furnitureRevision;
@@ -964,25 +1083,36 @@ function threeRenderer(T) {
       camera.top=h/(2*k); camera.bottom=-camera.top;
     }
     camera.updateProjectionMatrix();
-    if (facesMirror(back)) {
-      reflection.setSize(w,h);
-      mirrorMaterial.uniforms.size.value.set(w,h);
-      mirrorMaterial.visible=false;
-      room.scale.x=-1;
-      room.position.x=2*mirrorX;
-      renderer.clippingPlanes=clip;
-      renderer.setRenderTarget(reflection);
+    for (const material of materials) material.visible=false;
+    mirrors.forEach((item,i)=>{
+      const {coord,normal,plane,visible}=mirrorPlane(item,back);
+      if (!visible) return;
+      targets[i].setSize(w,h);
+      materials[i].uniforms.size.value.set(w,h);
+      room.scale[coord]=-1;
+      room.position[coord]=2*plane;
+      const direction=new T.Vector3();
+      direction[coord]=-normal;
+      renderer.clippingPlanes=[new T.Plane(direction,normal*plane-.01)];
+      renderer.setRenderTarget(targets[i]);
       renderer.render(scene,camera);
       renderer.setRenderTarget(null);
       renderer.clippingPlanes=[];
-      room.scale.x=1;
-      room.position.x=0;
-      mirrorMaterial.visible=true;
-    }
+      room.scale[coord]=1;
+      room.position[coord]=0;
+    });
+    for (const material of materials) material.visible=true;
     renderer.render(scene,camera);
     context.clearRect(0,0,w,h);
     context.drawImage(renderer.domElement,0,0);
+  }
+  render.rebuild=()=>{
+    geometry.dispose();
+    texture.dispose();
+    for (const resource of [...room.material,...targets]) resource.dispose();
+    return threeRenderer(T,renderer);
   };
+  return render;
 }
 
 // Offline renderer. Project the same world coordinates and fill each triangle
@@ -993,14 +1123,19 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
   const eye=new Float32Array(xyz.length);
   const color=new Uint8ClampedArray(xyz.length+6);
   color.set(Uint8ClampedArray.from(rgb,v=>v*255));
-  let depth,image;
+  const mirrors=wallItems.filter(item=>item.asset===mirror.asset);
+  const glassIds=new Uint16Array(xyz.length/9);
+  mirrors.forEach((item,i)=>glassIds.fill(i+1,item.glassStart/9,item.end/9));
+  let depth,image,mask;
   return (w,h,k)=>{
     if (!image || image.width!==w || image.height!==h) {
       image=context.createImageData(w,h);
       depth=new Float32Array(w*h);
+      mask=new Uint16Array(w*h);
     }
     const data=image.data;
     data.fill(0);
+    mask.fill(0);
     depth.fill(-Infinity);
     const {right,up,back}=axes();
     const p=projected, perspective=!!overhead;
@@ -1011,24 +1146,26 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
       p[i+1]=h/2-focal*y/d;
       p[i+2]=1/d;
     }
-    // Mark visible mirror pixels with alpha 254, then depth-test the reflected
-    // scene only within that mask. Reuse projection and near-plane clipping.
-    let reflecting=false, visible=false;
+    // Reuse the depth buffer for a reflected pass inside each visible disk.
+    let reflecting=0,axis,plane,normal;
     drawScene();
-    if (visible && facesMirror(back)) {
-      reflecting=true;
-      for(let n=0;n<depth.length;n++) if(data[n*4+3]===254) depth[n]=-Infinity;
+    for (const [index,item] of mirrors.entries()) {
+      const reflection=mirrorPlane(item,back);
+      if (!reflection.visible || !mask.includes(index+1)) continue;
+      ({axis,plane,normal}=reflection);
+      reflecting=index+1;
+      for(let n=0;n<depth.length;n++) if(mask[n]===reflecting) depth[n]=-Infinity;
       drawScene();
-      for(let j=0;j<data.length;j+=4) if(data[j+3]===254) {
-        for(let c=0;c<3;c++) data[j+c]=data[j+c]*.89+color[mirror.glassStart+c]*.11;
-        data[j+3]=255;
+      for(let n=0;n<mask.length;n++) if(mask[n]===reflecting) {
+        for(let c=0;c<3;c++) data[n*4+c]=data[n*4+c]*.89+color[item.glassStart+c]*.11;
       }
     }
     context.putImageData(image,0,0);
 
     function drawScene() {
       for (let i=0;i<end;i+=3) {
-        const x=(reflecting?2*mirrorX-xyz[i]:xyz[i])-view.x,y=xyz[i+1]-view.y,z=xyz[i+2]-view.z;
+        const x=(reflecting && axis===0?2*plane-xyz[i]:xyz[i])-view.x;
+        const y=xyz[i+1]-view.y,z=(reflecting && axis===2?2*plane-xyz[i+2]:xyz[i+2])-view.z;
         const u=x*right[0]+z*right[2], v=x*up[0]+y*up[1]+z*up[2];
         const depthAxis=x*back[0]+y*back[1]+z*back[2];
         if (perspective) {
@@ -1043,8 +1180,11 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
       // Clip before dividing by depth. A straddling triangle can become a quad.
       const clipped=[];
       for (let i=0;i<end;i+=9) {
-        if (reflecting && ((i>=mirror.start && i<mirror.end) ||
-            (xyz[i]>=mirrorX && xyz[i+3]>=mirrorX && xyz[i+6]>=mirrorX))) continue;
+        if (reflecting) {
+          const item=mirrors[reflecting-1], j=i+axis;
+          if ((i>=item.start && i<item.end) || ((xyz[j]-plane)*normal<=0 &&
+              (xyz[j+3]-plane)*normal<=0 && (xyz[j+6]-plane)*normal<=0)) continue;
+        }
         const floor=i>=floorStart && i<glassStart, glass=i>=glassStart && i<ceilingStart;
         if (!perspective || (eye[i+2]>=nearPlane && eye[i+5]>=nearPlane && eye[i+8]>=nearPlane)) {
           raster(i,i+3,i+6,floor,glass,i);
@@ -1068,7 +1208,7 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
       }
     }
     function raster(a,b,d,floor,glass,source) {
-      const silver=source>=mirror.glassStart && source<mirror.end;
+      const silver=glassIds[source/9];
       if (p[a+1]>p[b+1]) [a,b]=[b,a];
       if (p[b+1]>p[d+1]) [b,d]=[d,b];
       if (p[a+1]>p[b+1]) [a,b]=[b,a];
@@ -1090,7 +1230,7 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
           const z=t*p[a+2]+u*p[b+2]+v*p[d+2];
           if (z<=depth[n]) continue;
           const j=n*4;
-          if (reflecting && data[j+3]!==254) continue;
+          if (reflecting && mask[n]!==reflecting) continue;
           if (glass) {
             const alpha=.32+.68*data[j+3]/255;
             for (let channel=0;channel<3;channel++) {
@@ -1100,15 +1240,17 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
             continue;
           }
           depth[n]=z;
+          if (!reflecting) mask[n]=silver;
           if (floor) {
             // Recover the floor point from the pixel ray and reciprocal depth.
             const worldX=(perspective
               ? view.x+(((x-w/2)*right[0]+(h/2-y)*up[0])/focal-back[0])/z
               : t*xyz[a]+u*xyz[b]+v*xyz[d]);
-            const tx=(perspective && reflecting?2*mirrorX-worldX:worldX)-floorMap.originX;
-            const tz=(perspective
+            const tx=(perspective && reflecting && axis===0?2*plane-worldX:worldX)-floorMap.originX;
+            const worldZ=(perspective
               ? view.z+(((x-w/2)*right[2]+(h/2-y)*up[2])/focal-back[2])/z
-              : t*xyz[a+2]+u*xyz[b+2]+v*xyz[d])-floorMap.originZ;
+              : t*xyz[a+2]+u*xyz[b+2]+v*xyz[d+2]);
+            const tz=(perspective && reflecting && axis===2?2*plane-worldZ:worldZ)-floorMap.originZ;
             const index=4*(Math.floor(tz*floorMap.density)*floorMap.width+Math.floor(tx*floorMap.density));
             data[j]=floorMap.data[index];
             data[j+1]=floorMap.data[index+1];
@@ -1119,17 +1261,21 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
           data[j]=t*color[a]+u*color[b]+v*color[d];
           data[j+1]=t*color[a+1]+u*color[b+1]+v*color[d+1];
           data[j+2]=t*color[a+2]+u*color[b+2]+v*color[d+2];
-          if (!reflecting) {
-            data[j+3]=silver?254:255;
-            if (silver) visible=true;
-          }
+          data[j+3]=255;
         }
       }
     }
   };
 }
 
-const software=softwareRenderer(mesh);
+let software=softwareRenderer(mesh);
+function rebuildRenderers() {
+  software=softwareRenderer(mesh);
+  if (gpu) {
+    try { gpu=gpu.rebuild(); }
+    catch (error) { console.warn(error); gpu=null; }
+  }
+}
 let gpu=null, pending=0, refine=0;
 function paint(interactive=false) {
   const width=canvas.clientWidth, height=canvas.clientHeight;
@@ -1164,8 +1310,10 @@ function sync() {
   byId('rotate').setAttribute('aria-pressed',String(view.mode==='rotate'));
   byId('hint').textContent=view.mode==='rotate'
     ? 'Drag to rotate · Click furniture for controls'
-    : 'Drag to pan · Scroll to zoom · Click furniture to rotate · Shift-drag to move';
+    : 'Drag to pan · Scroll to zoom · Click furniture for controls · Shift-drag to move';
   byId('hint').textContent+=' · Double-click the floor to stand there';
+  if (clipboard) byId('hint').textContent=(clipboard.cut?'Cut ':'Copied ')+clipboard.source.name+' · Click a '+
+    (clipboard.source.wall?'wall':'floor')+' to paste · Esc to cancel';
   if (!furnitureTools.hidden) positionFurnitureTools();
 }
 function requestDraw() {
@@ -1181,6 +1329,7 @@ function requestDraw() {
 const contacts=new Map();
 let action='pan';
 function mode(value) {
+  pasteTools.hidden=true;
   furnitureTools.hidden=true;
   view.mode=value;
   canvas.dataset.action=value;
@@ -1212,12 +1361,12 @@ function offset(x,y) {
 
 // Only a nearest visible floor triangle may start a room view. Include
 // glazing for floor picks so a click on a window cannot pass through it.
-function pickPlan(x,y,wallTarget=false,floorOnly=false) {
+function pickPlan(x,y,wallTarget=false,floorOnly=false,surfaces=false) {
   const [px,py]=offset(x,y);
   const {right,up,back}=axes(), k=units();
   const {xyz,floorStart,glassStart,ceilingStart}=mesh;
   if (floorOnly && back[1]<=0) return null;
-  const end=floorOnly?ceilingStart:glassStart;
+  const end=floorOnly || surfaces || wallTarget?ceilingStart:glassStart;
   let closest=-Infinity, hit=null;
   for (let i=0;i<end;i+=9) {
     const ax=xyz[i]-view.x, ay=xyz[i+1]-view.y, az=xyz[i+2]-view.z;
@@ -1240,7 +1389,16 @@ function pickPlan(x,y,wallTarget=false,floorOnly=false) {
         continue;
       }
       hit=furniture.find(item=>i>=item.start && i<item.start+item.local.length) ?? null;
-      if (wallTarget && !hit) {
+      if (surfaces && !hit) {
+        const point={x:xyz[i]+a*bx+b*cx,y:xyz[i+1]+a*by+b*cy,z:xyz[i+2]+a*bz+b*cz};
+        if (i>=floorStart && i<glassStart && back[1]>0) hit={point};
+        for (const wall of wallFaces.get(i) ?? []) {
+          const position=point[wall.along];
+          if (position>=wall.start && position<=wall.end &&
+              (wall.along==='x'?back[2]:back[0])*(wall.normal??1)>0) hit={point,wall};
+        }
+      }
+      if (wallTarget && !hit && wallFaces.get(i)?.includes(wallTarget)) {
         const alongX=wallTarget.along==='x';
         const onSurface=alongX
           ? xyz[i+2]===wallTarget.z && bz===0 && cz===0 && back[2]*(wallTarget.normal ?? 1)>0
@@ -1276,12 +1434,97 @@ function positionFurnitureTools() {
 function showFurnitureTools() {
   byId('pieceName').textContent=selected.name;
   byId('pieceInfo').textContent=selected.wall
-    ? (selected===mirror?'Ø 110 cm':selected===tv?'60″ · 16:9':'53 × 73 cm')+' · Shift-drag or Shift-click the wall'
+    ? (selected.asset===mirror.asset?'Ø 110 cm':selected.asset===tv.asset?'60″ · 16:9':'53 × 73 cm')+' · Shift-drag or Shift-click the wall'
     : selected.width+' × '+selected.length+' cm · Shift-drag to move';
   byId('furnitureAngle').textContent=selected.turn*90+'°';
   furnitureTools.hidden=false;
   positionFurnitureTools();
 }
+const pasteTools=byId('pasteTools');
+let clipboard=null, destination=null;
+
+// getRandomValues also works on a local HTTP server reached over the LAN.
+function newInstanceId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&15)|64;
+  bytes[8]=(bytes[8]&63)|128;
+  return Array.from(bytes,(n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('');
+}
+
+function clearClipboard() {
+  // A pending cut is hidden only in the vertex buffer. Cancel and reload
+  // therefore recover the original without having to undo a disk write.
+  if (clipboard?.cut) {
+    const item=clipboard.source;
+    if (item.wall) setWallPose(item,item.y,item[item.wall.along]);
+    else setFloorPose(item,item.x,item.z);
+  }
+  clipboard=destination=null;
+  pasteTools.hidden=true;
+  requestDraw();
+}
+function takePiece(cut) {
+  clearClipboard();
+  clipboard={cut,source:selected,turn:selected.turn};
+  if (cut) {
+    mesh.xyz.fill(0,selected.start,selected.start+selected.local.length);
+    furnitureRevision++;
+  }
+  selected=null;
+  furnitureTools.hidden=true;
+  requestDraw();
+}
+byId('cutFurniture').onclick=()=>takePiece(true);
+byId('copyFurniture').onclick=()=>takePiece(false);
+byId('cancelPaste').onclick=clearClipboard;
+
+function offerPaste(hit,x,y) {
+  const {source,cut,turn}=clipboard;
+  const {point,wall}=hit;
+  destination=null;
+  let message;
+  if (!!source.wall!==!!wall) {
+    message=source.wall?'Choose a wall for this item.':'Choose a floor for this item.';
+  } else {
+    const candidate={...source,id:cut?source.id:null,turn,wall};
+    const fit=wall ? wallFit(candidate,point.y,point[wall.along],turn)
+      : floorFit(candidate,point.x,point.z,turn);
+    if (fit) {
+      destination={candidate,fit};
+      message=wall?'paste on this wall?':'paste on this floor?';
+    } else message='No room here. Choose another spot.';
+  }
+  byId('pasteQuestion').textContent=message;
+  byId('pasteFurniture').hidden=!destination;
+  pasteTools.hidden=false;
+  pasteTools.style.left=Math.max(6,Math.min(x-20,innerWidth-pasteTools.offsetWidth-6))+'px';
+  pasteTools.style.top=Math.max(6,Math.min(y+10,innerHeight-pasteTools.offsetHeight-6))+'px';
+}
+
+byId('pasteFurniture').onclick=()=>{
+  if (!destination || !clipboard) return;
+  const {candidate,fit}=destination;
+  const {source,cut}=clipboard;
+  if (cut) {
+    selected=source;
+    selected.wall=candidate.wall;
+    clipboard=null;
+  } else {
+    selected=candidate;
+    selected.id=newInstanceId();
+    appendInstances([selected]);
+  }
+  if (selected.wall) setWallPose(selected,fit[1],fit[0],candidate.turn);
+  else setFloorPose(selected,...fit,candidate.turn);
+  if (!cut) rebuildRenderers();
+  destination=null;
+  pasteTools.hidden=true;
+  saveLayout();
+  showFurnitureTools();
+  requestDraw();
+};
+
 byId('turnFurniture').onclick=()=>{
   if (selected.wall) hangFrame(selected,selected.y,selected[selected.wall.along],(selected.turn+1)%4);
   else place(selected,selected.x,selected.z,(selected.turn+1)%4);
@@ -1292,7 +1535,10 @@ byId('turnFurniture').onclick=()=>{
 window.addEventListener('keydown',event=>{
   if (event.key==='Escape') {
     if (overhead) leaveRoom();
-    else furnitureTools.hidden=true;
+    else {
+      clearClipboard();
+      furnitureTools.hidden=true;
+    }
   }
 });
 function dragFurniture(dx,dy) {
@@ -1313,6 +1559,7 @@ function dragFurniture(dx,dy) {
 }
 
 function enterRoom(point) {
+  pasteTools.hidden=true;
   overhead={...view};
   contacts.clear();
   furnitureTools.hidden=true;
@@ -1360,7 +1607,10 @@ canvas.addEventListener('pointerdown',event=>{
     return;
   }
   const targetWall=event.shiftKey && !furnitureTools.hidden && selected?.wall;
-  const piece=!contacts.size && event.button!==2 && pickPlan(x,y,targetWall);
+  pasteTools.hidden=true;
+  destination=null;
+  const hit=!contacts.size && event.button===0 && pickPlan(x,y,targetWall,false,!!clipboard && !event.shiftKey);
+  const piece=hit?.point?null:hit;
   if (piece?.wallPoint!==undefined) {
     hangFrame(selected,piece.y,piece.wallPoint);
     saveLayout();
@@ -1370,8 +1620,8 @@ canvas.addEventListener('pointerdown',event=>{
   const movePiece=piece && (event.shiftKey ||
     (event.pointerType==='touch' && selected===piece && !furnitureTools.hidden));
   if (piece) selected=piece;
-  for (const point of contacts.values()) point.piece=null;
-  contacts.set(event.pointerId,{x,y,piece});
+  for (const point of contacts.values()) point.piece=point.surface=null;
+  contacts.set(event.pointerId,{x,y,piece,surface:hit?.point?hit:null});
   furnitureTools.hidden=true;
   action=contacts.size>1?'pan':movePiece?'furniture':(event.shiftKey || event.button===2?'rotate':view.mode);
   canvas.dataset.action=action;
@@ -1392,6 +1642,10 @@ window.addEventListener('pointermove',event=>{
     previous.y=y;
     requestDraw();
     return;
+  }
+  if (previous.surface) {
+    if (Math.hypot(dx,dy)<4) return;
+    previous.surface=null;
   }
   if (previous.piece) {
     if (Math.hypot(dx,dy)<4) return;
@@ -1427,6 +1681,8 @@ function finish(event) {
     return;
   }
   saveLayout();
+  if (event.type==='pointerup' && point.surface && clipboard)
+    offerPaste(point.surface,event.clientX,event.clientY);
   if (event.type==='pointerup' && (point.piece || action==='furniture')) showFurnitureTools();
   contacts.delete(event.pointerId);
   canvas.dataset.action=action=view.mode;
@@ -1468,6 +1724,60 @@ function checkViewer() {
     for (let i=0;i<pixels.length;i+=124) hash=(Math.imul(hash,31)+pixels[i])|0;
     assert(hash!==0,'Blank canvas');
     return hash;
+  }
+  function checkClipboard() {
+    const before={...mesh};
+    const counts=[furniture.length,floorItems.length,wallItems.length];
+    try {
+      assert(wallItems.every(item=>wallSurfaces.get(item.wall.key)===item.wall),'Wall registration failed');
+      Object.assign(view,{x:chair.x,y:chair.height*cm,z:chair.z,angle:42,tilt:90,zoom:3});
+      drag(0,0);
+      target(byId('copyFurniture'));
+      byId('copyFurniture').click();
+      Object.assign(view,{x:407,y:0,z:715});
+      drag(0,0);
+      assert(destination && !pasteTools.hidden,'Floor paste prompt missing');
+      target(byId('pasteFurniture'));
+      byId('pasteFurniture').click();
+      const copy=selected, x=copy.x;
+      assert(copy.asset===chair.asset && copy.id!==chair.id,'Floor copy identity failed');
+      sample();
+      drag(18,0,true);
+      assert(selected===copy && copy.x>x,'Pasted chair drag failed');
+      byId('cutFurniture').click();
+      assert(!pickPlan(target(canvas).x,target(canvas).y),'Cut chair still visible');
+      Object.assign(view,{x:470,z:520});
+      drag(0,0);
+      byId('pasteFurniture').click();
+      assert(selected===copy && !clipboard && copy.z<550,'Cut paste failed');
+      byId('cutFurniture').click();
+      clearClipboard();
+      assert(pickPlan(target(canvas).x,target(canvas).y)===copy,'Cut cancellation failed');
+      focusFrame();
+      drag(0,0);
+      byId('copyFurniture').click();
+      Object.assign(view,{x:379,y:75,z:370,angle:132.4,tilt:40});
+      drag(0,0);
+      assert(pasteTools.hidden,'Window accepted paste');
+      Object.assign(view,{x:510,y:80,z:771,angle:42.4,tilt:40});
+      drag(0,0);
+      assert(destination && byId('pasteQuestion').textContent==='paste on this wall?','Wall paste prompt missing');
+      byId('pasteFurniture').click();
+      const mounted=selected, oldX=mounted.x;
+      assert(mounted.wall===bedroomWall && mounted.id!==frame.id,'Wall copy failed');
+      drag(20,-12,true);
+      assert(selected===mounted && mounted.x>oldX && mounted.z===771,'Pasted frame drag failed');
+      const saved=JSON.parse(serializeLayout());
+      assert(saved[mounted.id].wall===bedroomWall.key && saved[copy.id].asset===chair.asset,'Clipboard serialization failed');
+      sample();
+    } finally {
+      clearClipboard();
+      furnitureTools.hidden=true;
+      selected=null;
+      [furniture.length,floorItems.length,wallItems.length]=counts;
+      Object.assign(mesh,before);
+      rebuildRenderers();
+    }
   }
   const originalTV={...tv}, originalMirror={...mirror};
   const originalSofa={...sofa}, originalDining={...dining};
@@ -1593,7 +1903,8 @@ function checkViewer() {
     changed('Room view did not turn');
     window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
     assert(!overhead && Object.keys(view).every(key=>previousView[key]===view[key]),'Escape failed');
-    notice.textContent='Passed · Room view, pan, rotation, zoom, furniture and frame controls · '+(gpu?'Three.js':'offline renderer');
+    checkClipboard();
+    notice.textContent='Passed · Clipboard, room view, pan, rotation, zoom, furniture and frame controls · '+(gpu?'Three.js':'offline renderer');
   } catch (error) {
     notice.textContent='Check failed · '+error.message;
   } finally {
