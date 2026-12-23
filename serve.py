@@ -8,8 +8,8 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 LAYOUT = ROOT / "layout.json"
-MODELS = {"alhult-dining.glb", "new-york-bed.glb", "alex-desk.glb", "nibe-chair.glb", "kivik-sofa.glb", "tv-60.glb", "fiskbo-frame.glb"}
-WALL_IDS = {"tv-60.glb", "fiskbo-frame.glb", "fiskbo-frame.glb#bedroom"}
+MODELS = {"lindbyn-mirror.glb", "alhult-dining.glb", "new-york-bed.glb", "alex-desk.glb", "nibe-chair.glb", "kivik-sofa.glb", "tv-60.glb", "fiskbo-frame.glb"}
+WALL_IDS = {"lindbyn-mirror.glb", "tv-60.glb", "fiskbo-frame.glb", "fiskbo-frame.glb#bedroom"}
 ADDRESS = ("0.0.0.0", int(os.environ.get("PORT") or 8000))
 HOST = f"{ADDRESS[0]}:{ADDRESS[1]}"
 

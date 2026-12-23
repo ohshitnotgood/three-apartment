@@ -241,7 +241,11 @@ const screenWidth=16*screenUnit, screenHeight=9*screenUnit;
 const tvWall={along:'x',z:481,normal:-1,start:504,end:609,bottom:4.5,top:2.5*metre};
 const tv={id:'tv-60.glb',name:'60″ TV',width:screenWidth+2,height:screenHeight+2,length:8,
   wall:tvWall,x:556.5,y:110*cm,z:tvWall.z,turn:0};
-const wallItems=[...frames,tv];
+// Short west-facing return between the bedroom and walk-in closet doors.
+const mirrorWall={along:'z',x:669,normal:-1,start:771,end:831,bottom:4.5,top:2.5*metre};
+const mirror={id:'lindbyn-mirror.glb',name:'LINDBYN mirror',width:110,height:110,length:3,
+  wall:mirrorWall,x:mirrorWall.x,y:150*cm,z:801,turn:0};
+const wallItems=[...frames,tv,mirror];
 const sofa={id:'kivik-sofa.glb',name:'KIVIK sofa',width:228,length:95,height:83,x:493,z:369,turn:0};
 const bedroomItems=[bed,desk,chair];
 const dining={id:'alhult-dining.glb',name:'ÅLHULT dining set',width:120,length:150,height:94,x:434,z:470,turn:1};
@@ -368,6 +372,36 @@ function panelModel() {
     }
   }
   return {xyz,rgb,panel,glass};
+}
+
+// Local +Z faces the room. Keep the glass triangles together for the reflection pass.
+function buildMirror() {
+  const xyz=[],rgb=[], steps=128;
+  const rim=[.105,.105,.11], edge=[.19,.19,.2];
+  function point(i,r,z) {
+    const a=i*2*Math.PI/steps;
+    return [r*Math.cos(a),r*Math.sin(a),z];
+  }
+  function triangle(a,b,c,color) {
+    xyz.push(...a,...b,...c);
+    rgb.push(...color,...color,...color);
+  }
+  function band(r,z,R,Z,color) {
+    for(let i=0;i<steps;i++) {
+      const a=point(i,r,z), b=point(i+1,r,z), c=point(i+1,R,Z), d=point(i,R,Z);
+      triangle(a,b,c,color);
+      triangle(a,c,d,color);
+    }
+  }
+  band(55,0,55,2.8,rim);
+  band(55,2.8,54.8,3,edge);
+  band(54.8,3,53.7,3,rim);
+  band(53.7,3,53.5,2.8,edge);
+  band(53.5,2.8,53.5,1.8,rim);
+  for(let i=0;i<steps;i++) triangle([0,0,0],point(i+1,55,0),point(i,55,0),rim);
+  const glassOffset=xyz.length;
+  for(let i=0;i<steps;i++) triangle([0,0,1.8],point(i,53.5,1.8),point(i+1,53.5,1.8),[.78,.83,.85]);
+  return {xyz,rgb,glassOffset};
 }
 
 function buildWallModel(item) {
@@ -702,6 +736,10 @@ function buildPlan() {
   addFurniture(sofa,buildKivik());
   addFurniture(dining,buildAlhult());
   addFurniture(tv,buildWallModel(tv));
+  const mirrorModel=buildMirror();
+  addFurniture(mirror,mirrorModel);
+  mirror.glassStart=mirror.start+mirrorModel.glassOffset;
+  mirror.end=mirror.start+mirror.local.length;
   const frameModel=buildWallModel(frame);
   for (const item of frames) addFurniture(item,frameModel);
 
@@ -793,6 +831,10 @@ if (new URLSearchParams(location.search).has('sofa')) {
 if (new URLSearchParams(location.search).has('dining')) {
   Object.assign(view,{x:dining.x,y:23,z:dining.z,angle:195,tilt:49,zoom:5});
 }
+function focusMirror() {
+  Object.assign(view,{x:mirror.x,y:mirror.y,z:mirror.z,angle:312.4,tilt:17,zoom:5});
+}
+if (new URLSearchParams(location.search).has('mirror')) focusMirror();
 function focusTV() {
   Object.assign(view,{x:tv.x,y:tv.y,z:tv.z,angle:222,tilt:32,zoom:5});
 }
@@ -839,6 +881,12 @@ function spin(horizontal,vertical=0) {
 const roomFov=68, nearPlane=cm;
 let overhead=null;
 
+// Reflect the room through the glass plane, excluding the wall behind it.
+const mirrorX=mesh.xyz[mirror.glassStart];
+function facesMirror(back) {
+  return overhead ? view.x<mirrorX : back[0]<-.01;
+}
+
 function threeRenderer(T) {
   const renderer=new T.WebGLRenderer({alpha:true,antialias:true});
   renderer.outputColorSpace=T.LinearSRGBColorSpace;
@@ -860,17 +908,34 @@ function threeRenderer(T) {
     uv[i/3*2+1]=(mesh.xyz[i+2]-map.originZ)*map.density/map.height;
   }
   geometry.setAttribute('uv',new T.BufferAttribute(uv,2));
-  geometry.addGroup(0,mesh.floorStart/3,0);
+  geometry.addGroup(0,mirror.glassStart/3,0);
+  geometry.addGroup(mirror.glassStart/3,(mirror.end-mirror.glassStart)/3,3);
+  geometry.addGroup(mirror.end/3,(mesh.floorStart-mirror.end)/3,0);
   geometry.addGroup(mesh.floorStart/3,(mesh.glassStart-mesh.floorStart)/3,1);
   geometry.addGroup(mesh.glassStart/3,(mesh.ceilingStart-mesh.glassStart)/3,2);
   geometry.addGroup(mesh.ceilingStart/3,(mesh.xyz.length-mesh.ceilingStart)/3,0);
   const surface={vertexColors:true,side:T.DoubleSide};
   const glass=new T.MeshBasicMaterial({...surface,transparent:true,opacity:.32,depthWrite:false});
   glass.forceSinglePass=true;
-  scene.add(new T.Mesh(geometry,[
+  const reflection=new T.WebGLRenderTarget(1,1);
+  const mirrorMaterial=new T.ShaderMaterial({
+    side:T.DoubleSide,
+    uniforms:{image:{value:reflection.texture},size:{value:new T.Vector2()}},
+    vertexShader:'void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader:`
+      uniform sampler2D image;
+      uniform vec2 size;
+      void main(){
+        vec4 reflected=texture2D(image,gl_FragCoord.xy/size);
+        gl_FragColor=vec4(mix(vec3(.78,.83,.85),reflected.rgb,.89*reflected.a),1.);
+      }`
+  });
+  const clip=[new T.Plane(new T.Vector3(1,0,0),-mirrorX-.01)];
+  const room=new T.Mesh(geometry,[
     new T.MeshBasicMaterial(surface),
-    new T.MeshBasicMaterial({...surface,map:texture}),glass
-  ]));
+    new T.MeshBasicMaterial({...surface,map:texture}),glass,mirrorMaterial
+  ]);
+  scene.add(room);
   const planCamera=new T.OrthographicCamera(-1,1,1,-1,1,6000);
   const roomCamera=new T.PerspectiveCamera(roomFov,1,nearPlane,1500);
   renderer.domElement.addEventListener('webglcontextlost',()=>{
@@ -899,6 +964,21 @@ function threeRenderer(T) {
       camera.top=h/(2*k); camera.bottom=-camera.top;
     }
     camera.updateProjectionMatrix();
+    if (facesMirror(back)) {
+      reflection.setSize(w,h);
+      mirrorMaterial.uniforms.size.value.set(w,h);
+      mirrorMaterial.visible=false;
+      room.scale.x=-1;
+      room.position.x=2*mirrorX;
+      renderer.clippingPlanes=clip;
+      renderer.setRenderTarget(reflection);
+      renderer.render(scene,camera);
+      renderer.setRenderTarget(null);
+      renderer.clippingPlanes=[];
+      room.scale.x=1;
+      room.position.x=0;
+      mirrorMaterial.visible=true;
+    }
     renderer.render(scene,camera);
     context.clearRect(0,0,w,h);
     context.drawImage(renderer.domElement,0,0);
@@ -931,44 +1011,64 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
       p[i+1]=h/2-focal*y/d;
       p[i+2]=1/d;
     }
-    for (let i=0;i<end;i+=3) {
-      const x=xyz[i]-view.x,y=xyz[i+1]-view.y,z=xyz[i+2]-view.z;
-      const u=x*right[0]+z*right[2], v=x*up[0]+y*up[1]+z*up[2];
-      const depthAxis=x*back[0]+y*back[1]+z*back[2];
-      if (perspective) {
-        eye[i]=u; eye[i+1]=v; eye[i+2]=-depthAxis;
-        if (eye[i+2]>=nearPlane) project(i,u,v,-depthAxis);
-      } else {
-        p[i]=w/2+k*u;
-        p[i+1]=h/2-k*v;
-        p[i+2]=depthAxis;
+    // Mark visible mirror pixels with alpha 254, then depth-test the reflected
+    // scene only within that mask. Reuse projection and near-plane clipping.
+    let reflecting=false, visible=false;
+    drawScene();
+    if (visible && facesMirror(back)) {
+      reflecting=true;
+      for(let n=0;n<depth.length;n++) if(data[n*4+3]===254) depth[n]=-Infinity;
+      drawScene();
+      for(let j=0;j<data.length;j+=4) if(data[j+3]===254) {
+        for(let c=0;c<3;c++) data[j+c]=data[j+c]*.89+color[mirror.glassStart+c]*.11;
+        data[j+3]=255;
       }
     }
-    // Clip before dividing by depth. A straddling triangle can become a quad.
-    const clipped=[];
-    for (let i=0;i<end;i+=9) {
-      const floor=i>=floorStart && i<glassStart, glass=i>=glassStart && i<ceilingStart;
-      if (!perspective || (eye[i+2]>=nearPlane && eye[i+5]>=nearPlane && eye[i+8]>=nearPlane)) {
-        raster(i,i+3,i+6,floor,glass);
-        continue;
-      }
-      if (eye[i+2]<nearPlane && eye[i+5]<nearPlane && eye[i+8]<nearPlane) continue;
-      clipped.length=0;
-      let scratch=xyz.length;
-      for (let a=i,b=i+6;a<i+9;b=a,a+=3) {
-        const da=eye[a+2],db=eye[b+2];
-        if ((da<nearPlane)!==(db<nearPlane)) {
-          const t=(nearPlane-da)/(db-da);
-          project(scratch,eye[a]+t*(eye[b]-eye[a]),eye[a+1]+t*(eye[b+1]-eye[a+1]),nearPlane);
-          for (let c=0;c<3;c++) color[scratch+c]=color[a+c]+t*(color[b+c]-color[a+c]);
-          clipped.push(scratch);
-          scratch+=3;
+    context.putImageData(image,0,0);
+
+    function drawScene() {
+      for (let i=0;i<end;i+=3) {
+        const x=(reflecting?2*mirrorX-xyz[i]:xyz[i])-view.x,y=xyz[i+1]-view.y,z=xyz[i+2]-view.z;
+        const u=x*right[0]+z*right[2], v=x*up[0]+y*up[1]+z*up[2];
+        const depthAxis=x*back[0]+y*back[1]+z*back[2];
+        if (perspective) {
+          eye[i]=u; eye[i+1]=v; eye[i+2]=-depthAxis;
+          if (eye[i+2]>=nearPlane) project(i,u,v,-depthAxis);
+        } else {
+          p[i]=w/2+k*u;
+          p[i+1]=h/2-k*v;
+          p[i+2]=depthAxis;
         }
-        if (da>=nearPlane) clipped.push(a);
       }
-      for (let j=2;j<clipped.length;j++) raster(clipped[0],clipped[j-1],clipped[j],floor,glass);
+      // Clip before dividing by depth. A straddling triangle can become a quad.
+      const clipped=[];
+      for (let i=0;i<end;i+=9) {
+        if (reflecting && ((i>=mirror.start && i<mirror.end) ||
+            (xyz[i]>=mirrorX && xyz[i+3]>=mirrorX && xyz[i+6]>=mirrorX))) continue;
+        const floor=i>=floorStart && i<glassStart, glass=i>=glassStart && i<ceilingStart;
+        if (!perspective || (eye[i+2]>=nearPlane && eye[i+5]>=nearPlane && eye[i+8]>=nearPlane)) {
+          raster(i,i+3,i+6,floor,glass,i);
+          continue;
+        }
+        if (eye[i+2]<nearPlane && eye[i+5]<nearPlane && eye[i+8]<nearPlane) continue;
+        clipped.length=0;
+        let scratch=xyz.length;
+        for (let a=i,b=i+6;a<i+9;b=a,a+=3) {
+          const da=eye[a+2],db=eye[b+2];
+          if ((da<nearPlane)!==(db<nearPlane)) {
+            const t=(nearPlane-da)/(db-da);
+            project(scratch,eye[a]+t*(eye[b]-eye[a]),eye[a+1]+t*(eye[b+1]-eye[a+1]),nearPlane);
+            for (let c=0;c<3;c++) color[scratch+c]=color[a+c]+t*(color[b+c]-color[a+c]);
+            clipped.push(scratch);
+            scratch+=3;
+          }
+          if (da>=nearPlane) clipped.push(a);
+        }
+        for (let j=2;j<clipped.length;j++) raster(clipped[0],clipped[j-1],clipped[j],floor,glass,i);
+      }
     }
-    function raster(a,b,d,floor,glass) {
+    function raster(a,b,d,floor,glass,source) {
+      const silver=source>=mirror.glassStart && source<mirror.end;
       if (p[a+1]>p[b+1]) [a,b]=[b,a];
       if (p[b+1]>p[d+1]) [b,d]=[d,b];
       if (p[a+1]>p[b+1]) [a,b]=[b,a];
@@ -990,20 +1090,22 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
           const z=t*p[a+2]+u*p[b+2]+v*p[d+2];
           if (z<=depth[n]) continue;
           const j=n*4;
+          if (reflecting && data[j+3]!==254) continue;
           if (glass) {
             const alpha=.32+.68*data[j+3]/255;
             for (let channel=0;channel<3;channel++) {
               data[j+channel]=(color[a+channel]*.32+data[j+channel]*(alpha-.32))/alpha;
             }
-            data[j+3]=alpha*255;
+            if (!reflecting) data[j+3]=alpha*255;
             continue;
           }
           depth[n]=z;
           if (floor) {
             // Recover the floor point from the pixel ray and reciprocal depth.
-            const tx=(perspective
+            const worldX=(perspective
               ? view.x+(((x-w/2)*right[0]+(h/2-y)*up[0])/focal-back[0])/z
-              : t*xyz[a]+u*xyz[b]+v*xyz[d])-floorMap.originX;
+              : t*xyz[a]+u*xyz[b]+v*xyz[d]);
+            const tx=(perspective && reflecting?2*mirrorX-worldX:worldX)-floorMap.originX;
             const tz=(perspective
               ? view.z+(((x-w/2)*right[2]+(h/2-y)*up[2])/focal-back[2])/z
               : t*xyz[a+2]+u*xyz[b+2]+v*xyz[d])-floorMap.originZ;
@@ -1011,17 +1113,19 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap})
             data[j]=floorMap.data[index];
             data[j+1]=floorMap.data[index+1];
             data[j+2]=floorMap.data[index+2];
-            data[j+3]=255;
+            if (!reflecting) data[j+3]=255;
             continue;
           }
           data[j]=t*color[a]+u*color[b]+v*color[d];
           data[j+1]=t*color[a+1]+u*color[b+1]+v*color[d+1];
           data[j+2]=t*color[a+2]+u*color[b+2]+v*color[d+2];
-          data[j+3]=255;
+          if (!reflecting) {
+            data[j+3]=silver?254:255;
+            if (silver) visible=true;
+          }
         }
       }
     }
-    context.putImageData(image,0,0);
   };
 }
 
@@ -1140,7 +1244,7 @@ function pickPlan(x,y,wallTarget=false,floorOnly=false) {
         const alongX=wallTarget.along==='x';
         const onSurface=alongX
           ? xyz[i+2]===wallTarget.z && bz===0 && cz===0 && back[2]*(wallTarget.normal ?? 1)>0
-          : xyz[i]===wallTarget.x && bx===0 && cx===0 && back[0]>0;
+          : xyz[i]===wallTarget.x && bx===0 && cx===0 && back[0]*(wallTarget.normal ?? 1)>0;
         const position=alongX?xyz[i]+a*bx+b*cx:xyz[i+2]+a*bz+b*cz;
         if (onSurface && position>=wallTarget.start && position<=wallTarget.end)
           hit={wallPoint:position,y:xyz[i+1]+a*by+b*cy};
@@ -1172,7 +1276,7 @@ function positionFurnitureTools() {
 function showFurnitureTools() {
   byId('pieceName').textContent=selected.name;
   byId('pieceInfo').textContent=selected.wall
-    ? (selected===tv?'60″ · 16:9':'53 × 73 cm')+' · Shift-drag or Shift-click the wall'
+    ? (selected===mirror?'Ø 110 cm':selected===tv?'60″ · 16:9':'53 × 73 cm')+' · Shift-drag or Shift-click the wall'
     : selected.width+' × '+selected.length+' cm · Shift-drag to move';
   byId('furnitureAngle').textContent=selected.turn*90+'°';
   furnitureTools.hidden=false;
@@ -1365,7 +1469,7 @@ function checkViewer() {
     assert(hash!==0,'Blank canvas');
     return hash;
   }
-  const originalTV={...tv};
+  const originalTV={...tv}, originalMirror={...mirror};
   const originalSofa={...sofa}, originalDining={...dining};
   const originalFrame={...frame}, originalBedroom={...bedroomFrame};
   const originalBed={...bed}, originalDesk={...desk}, originalChair={...chair};
@@ -1459,6 +1563,9 @@ function checkViewer() {
     assert(bedroomFrame.x<originalBedroom.x,'Bedroom frame Shift-click failed');
     byId('turnFurniture').click();
     assert(bedroomFrame.turn===2 && frame.turn===1,'Independent frame rotation failed');
+    focusMirror();
+    drag(0,-18,true);
+    assert(selected===mirror && mirror.y>originalMirror.y && mirror.x===669,'Mirror drag failed');
     focusTV();
     drag(24,-16,true);
     assert(selected===tv && tv.x<originalTV.x && tv.y>originalTV.y && tv.z===tvWall.z,'TV drag failed');
@@ -1491,6 +1598,7 @@ function checkViewer() {
     notice.textContent='Check failed · '+error.message;
   } finally {
     leaveRoom();
+    hangFrame(mirror,originalMirror.y,originalMirror.z,originalMirror.turn);
     hangFrame(tv,originalTV.y,originalTV.x,originalTV.turn);
     place(dining,originalDining.x,originalDining.z,originalDining.turn);
     place(sofa,originalSofa.x,originalSofa.z,originalSofa.turn);
