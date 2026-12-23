@@ -210,7 +210,9 @@ function buildBed(width, length) {
 
 const cm=metre/100;
 const bed={id:'new-york-bed.glb',name:'Bed',width:140,length:160,height:75,x:(379+572)/2,z:772.5+160*cm/2,turn:0};
-const desk={id:'alex-desk.glb',name:'Desk',width:120,length:80,height:73,turn:0};
+const monitorUnit=27*2.54/Math.hypot(16,9);
+const monitorWidth=16*monitorUnit, monitorHeight=9*monitorUnit;
+const desk={id:'alex-desk.glb',name:'Desk',width:120,length:80,height:108+monitorHeight/2+.6,turn:0};
 desk.x=571.2-desk.width*cm/2;
 desk.z=926.2-desk.length*cm/2;
 const chair={id:'nibe-chair.glb',name:'NIBE chair',width:70,length:70,height:126,turn:0};
@@ -335,7 +337,7 @@ function place(item,x,z,turn=item.turn) {
 }
 
 // Local X runs right across the picture, Y runs up and Z points out of the wall.
-function buildWallModel(item) {
+function panelModel() {
   const xyz=[],rgb=[];
   function panel(x,y,w,h,d,color,back=0) {
     const corners=[];
@@ -353,17 +355,25 @@ function buildWallModel(item) {
     side(3,0,4,7,.78);
     side(1,2,6,5,.85);
   }
+  function glass(width,height,depth) {
+    // A subtle reflection across the unlit screen.
+    const a=width/2, b=height/2;
+    for (const [x,y] of [[-a,-b],[a,-b],[a,b],[-a,-b],[a,b],[-a,b]]) {
+      xyz.push(x,y,depth);
+      const shade=.18+.04*y/b-.025*x/a;
+      rgb.push(shade,shade+.026,shade+.055);
+    }
+  }
+  return {xyz,rgb,panel,glass};
+}
+
+function buildWallModel(item) {
+  const {xyz,rgb,panel,glass}=panelModel();
   if (item===tv) {
     const w=tv.width, h=tv.height;
     panel(-23,-13,46,26,4,[.23,.24,.25]); // mounting bracket
     panel(-w/2,-h/2,w,h,7.8,[.105,.115,.13],4);
-    // A subtle reflection across the unlit screen.
-    const a=screenWidth/2, b=screenHeight/2;
-    for (const [x,y] of [[-a,-b],[a,-b],[a,b],[-a,-b],[a,b],[-a,b]]) {
-      xyz.push(x,y,tv.length);
-      const shade=.18+.04*y/b-.025*x/a;
-      rgb.push(shade,shade+.026,shade+.055);
-    }
+    glass(screenWidth,screenHeight,tv.length);
     panel(-.36,-h/2+.32,.72,.25,7.95,[.82,.54,.34],7.8);
     return {xyz,rgb};
   }
@@ -371,6 +381,21 @@ function buildWallModel(item) {
   for (const x of [-26.5,25]) panel(x,-36.5,1.5,73,1,black);
   for (const y of [-36.5,35]) panel(-25,y,50,1.5,1,black);
   panel(-25,-35,50,70,.65,[.98,.97,.94]);
+  return {xyz,rgb};
+}
+
+// Monitor coordinates are centred on the active glass, in centimetres.
+function buildMonitor() {
+  const {xyz,rgb,panel,glass}=panelModel();
+  const silver=[.66,.68,.7], graphite=[.135,.14,.16];
+  const w=monitorWidth, h=monitorHeight;
+  panel(-11,-35,22,1,2,silver,-16);           // foot on the 73 cm tabletop
+  panel(-2.4,-34,4.8,37,-6,silver,-9);
+  panel(-5,-5,10,10,-4,graphite,-8);
+  panel(-w/2+3,-h/2+2,w-6,h-4,-2,[.25,.26,.28],-4);
+  panel(-w/2-.6,-h/2-1.4,w+1.2,h+2,-.08,graphite,-2);
+  panel(-.9,-h/2-.95,1.8,.25,0,silver,-.08);
+  glass(w,h,0);
   return {xyz,rgb};
 }
 
@@ -651,6 +676,16 @@ function buildPlan() {
   }
   desk.start=positions.length;
   buildDesk();
+  // Toe in both screens to fit the bezels within the 120 cm desk width.
+  const monitor=buildMonitor();
+  for (const side of [-1,1]) {
+    const c=Math.cos(21*radians), s=side*Math.sin(21*radians);
+    for (let i=0;i<monitor.xyz.length;i+=3) {
+      const x=monitor.xyz[i], y=monitor.xyz[i+1], z=monitor.xyz[i+2];
+      positions.push((side*30-c*x-s*z)*cm,(108+y)*cm,(17+s*x-c*z)*cm);
+    }
+    colors.push(...monitor.rgb);
+  }
   desk.local=positions.slice(desk.start);
 
   function addFurniture(item,model) {
@@ -1367,7 +1402,11 @@ function checkViewer() {
     assert(chair.turn===1,'Chair rotation failed');
     drag(0,-110,true);
     assert(chair.z<originalChair.z,'Chair drag failed');
-    Object.assign(view,{x:desk.x,y:desk.height*cm,z:desk.z});
+    for (const side of [-1,1]) {
+      Object.assign(view,{x:desk.x+side*30*cm,y:108*cm,z:desk.z+17*cm,angle:222,tilt:40});
+      assert(pickPlan(target(canvas).x,target(canvas).y)===desk,'Monitor is not part of desk');
+    }
+    Object.assign(view,{x:desk.x,y:desk.height*cm,z:desk.z,angle:42,tilt:90});
     drag(0,0);
     assert(selected===desk && !furnitureTools.hidden,'Desk selection failed');
     target(byId('turnFurniture'));
