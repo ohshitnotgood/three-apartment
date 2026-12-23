@@ -71,6 +71,11 @@ output { font:600 13px system-ui; font-variant-numeric:tabular-nums; min-width:4
   .range input { flex:1; width:32px }
   .range { gap:0 }
 }
+#leaveRoom { display:none }
+body.in-room { grid-template-rows:minmax(0,1fr) auto }
+.in-room header,.in-room nav { display:none }
+.in-room footer { display:flex; align-items:center; justify-content:center; padding:8px }
+.in-room #leaveRoom { display:block; background:var(--ink); color:white }
 </style>
 </head>
 <body>
@@ -84,6 +89,7 @@ output { font:600 13px system-ui; font-variant-numeric:tabular-nums; min-width:4
   <p id="pieceInfo"></p>
 </div>
 <footer>
+<button id="leaveRoom" title="Return to the floor plan (Escape)">Floor plan · Esc</button>
 <nav aria-label="Apartment view">
   <div class="group">
     <button id="pan" aria-pressed="true">Pan</button>
@@ -672,8 +678,13 @@ function buildPlan() {
   }
   const glassStart=positions.length;
   for (const [a,b,c,d] of panes) face(a,b,c,d,rgb(0x91b2c2));
+  // Interior ceilings are hidden in the open plan and excluded from picking.
+  const ceilingStart=positions.length;
+  for (const [x,z,X,Z,type] of surfaces) {
+    if (type!==2) face([x,wallHeight,z],[X,wallHeight,z],[X,wallHeight,Z],[x,wallHeight,Z],rgb(0xfaf8f2));
+  }
   const floorMap=makeFloor(surfaces);
-  return {xyz:new Float32Array(positions),rgb:new Float32Array(colors),floorStart,glassStart,floorMap};
+  return {xyz:new Float32Array(positions),rgb:new Float32Array(colors),floorStart,glassStart,ceilingStart,floorMap};
 }
 
 // Bake the plan's flooring once. The same texels are used by WebGL and the
@@ -781,6 +792,10 @@ function spin(horizontal,vertical=0) {
   if (vertical) view.tilt=wrap(view.tilt+vertical);
 }
 
+// Both renderers share the same vertical field of view and near plane.
+const roomFov=68, nearPlane=cm;
+let overhead=null;
+
 function threeRenderer(T) {
   const renderer=new T.WebGLRenderer({alpha:true,antialias:true});
   renderer.outputColorSpace=T.LinearSRGBColorSpace;
@@ -804,7 +819,8 @@ function threeRenderer(T) {
   geometry.setAttribute('uv',new T.BufferAttribute(uv,2));
   geometry.addGroup(0,mesh.floorStart/3,0);
   geometry.addGroup(mesh.floorStart/3,(mesh.glassStart-mesh.floorStart)/3,1);
-  geometry.addGroup(mesh.glassStart/3,(mesh.xyz.length-mesh.glassStart)/3,2);
+  geometry.addGroup(mesh.glassStart/3,(mesh.ceilingStart-mesh.glassStart)/3,2);
+  geometry.addGroup(mesh.ceilingStart/3,(mesh.xyz.length-mesh.ceilingStart)/3,0);
   const surface={vertexColors:true,side:T.DoubleSide};
   const glass=new T.MeshBasicMaterial({...surface,transparent:true,opacity:.32,depthWrite:false});
   glass.forceSinglePass=true;
@@ -812,7 +828,8 @@ function threeRenderer(T) {
     new T.MeshBasicMaterial(surface),
     new T.MeshBasicMaterial({...surface,map:texture}),glass
   ]));
-  const camera=new T.OrthographicCamera(-1,1,1,-1,1,6000);
+  const planCamera=new T.OrthographicCamera(-1,1,1,-1,1,6000);
+  const roomCamera=new T.PerspectiveCamera(roomFov,1,nearPlane,1500);
   renderer.domElement.addEventListener('webglcontextlost',()=>{
     gpu=null;
     requestDraw();
@@ -823,12 +840,21 @@ function threeRenderer(T) {
       uploadedRevision=furnitureRevision;
     }
     if (renderer.domElement.width!==w || renderer.domElement.height!==h) renderer.setSize(w,h,false);
-    const {up,back}=axes(), distance=2600;
+    const {up,back}=axes();
+    const camera=overhead?roomCamera:planCamera;
+    geometry.setDrawRange(0,(overhead?mesh.xyz.length:mesh.ceilingStart)/3);
     camera.up.set(...up);
-    camera.position.set(view.x+distance*back[0],view.y+distance*back[1],view.z+distance*back[2]);
-    camera.lookAt(view.x,view.y,view.z);
-    camera.left=-w/(2*k); camera.right=-camera.left;
-    camera.top=h/(2*k); camera.bottom=-camera.top;
+    if (overhead) {
+      camera.aspect=w/h;
+      camera.position.set(view.x,view.y,view.z);
+      camera.lookAt(view.x-back[0],view.y-back[1],view.z-back[2]);
+    } else {
+      const distance=2600;
+      camera.position.set(view.x+distance*back[0],view.y+distance*back[1],view.z+distance*back[2]);
+      camera.lookAt(view.x,view.y,view.z);
+      camera.left=-w/(2*k); camera.right=-camera.left;
+      camera.top=h/(2*k); camera.bottom=-camera.top;
+    }
     camera.updateProjectionMatrix();
     renderer.render(scene,camera);
     context.clearRect(0,0,w,h);
@@ -838,9 +864,12 @@ function threeRenderer(T) {
 
 // Offline renderer. Project the same world coordinates and fill each triangle
 // scanline by scanline, keeping only the surface nearest to the camera.
-function softwareRenderer({xyz,rgb,floorStart,glassStart,floorMap}) {
-  const projected=new Float32Array(xyz.length);
-  const color=Uint8ClampedArray.from(rgb, v=>v*255);
+function softwareRenderer({xyz,rgb,floorStart,glassStart,ceilingStart,floorMap}) {
+  // Two spare vertices hold the intersections of a triangle with the near plane.
+  const projected=new Float64Array(xyz.length+6);
+  const eye=new Float32Array(xyz.length);
+  const color=new Uint8ClampedArray(xyz.length+6);
+  color.set(Uint8ClampedArray.from(rgb,v=>v*255));
   let depth,image;
   return (w,h,k)=>{
     if (!image || image.width!==w || image.height!==h) {
@@ -851,33 +880,69 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,floorMap}) {
     data.fill(0);
     depth.fill(-Infinity);
     const {right,up,back}=axes();
-    const p=projected;
-    for (let i=0;i<xyz.length;i+=3) {
-      const x=xyz[i]-view.x,y=xyz[i+1]-view.y,z=xyz[i+2]-view.z;
-      p[i]=w/2+k*(x*right[0]+z*right[2]);
-      p[i+1]=h/2-k*(x*up[0]+y*up[1]+z*up[2]);
-      p[i+2]=x*back[0]+y*back[1]+z*back[2];
+    const p=projected, perspective=!!overhead;
+    const focal=h/(2*Math.tan(roomFov*radians/2));
+    const end=perspective?xyz.length:ceilingStart;
+    function project(i,x,y,d) {
+      p[i]=w/2+focal*x/d;
+      p[i+1]=h/2-focal*y/d;
+      p[i+2]=1/d;
     }
-    for (let i=0;i<p.length;i+=9) {
-      const floor=i>=floorStart && i<glassStart, glass=i>=glassStart;
-      let a=i,b=i+3,d=i+6;
+    for (let i=0;i<end;i+=3) {
+      const x=xyz[i]-view.x,y=xyz[i+1]-view.y,z=xyz[i+2]-view.z;
+      const u=x*right[0]+z*right[2], v=x*up[0]+y*up[1]+z*up[2];
+      const depthAxis=x*back[0]+y*back[1]+z*back[2];
+      if (perspective) {
+        eye[i]=u; eye[i+1]=v; eye[i+2]=-depthAxis;
+        if (eye[i+2]>=nearPlane) project(i,u,v,-depthAxis);
+      } else {
+        p[i]=w/2+k*u;
+        p[i+1]=h/2-k*v;
+        p[i+2]=depthAxis;
+      }
+    }
+    // Clip before dividing by depth. A straddling triangle can become a quad.
+    const clipped=[];
+    for (let i=0;i<end;i+=9) {
+      const floor=i>=floorStart && i<glassStart, glass=i>=glassStart && i<ceilingStart;
+      if (!perspective || (eye[i+2]>=nearPlane && eye[i+5]>=nearPlane && eye[i+8]>=nearPlane)) {
+        raster(i,i+3,i+6,floor,glass);
+        continue;
+      }
+      if (eye[i+2]<nearPlane && eye[i+5]<nearPlane && eye[i+8]<nearPlane) continue;
+      clipped.length=0;
+      let scratch=xyz.length;
+      for (let a=i,b=i+6;a<i+9;b=a,a+=3) {
+        const da=eye[a+2],db=eye[b+2];
+        if ((da<nearPlane)!==(db<nearPlane)) {
+          const t=(nearPlane-da)/(db-da);
+          project(scratch,eye[a]+t*(eye[b]-eye[a]),eye[a+1]+t*(eye[b+1]-eye[a+1]),nearPlane);
+          for (let c=0;c<3;c++) color[scratch+c]=color[a+c]+t*(color[b+c]-color[a+c]);
+          clipped.push(scratch);
+          scratch+=3;
+        }
+        if (da>=nearPlane) clipped.push(a);
+      }
+      for (let j=2;j<clipped.length;j++) raster(clipped[0],clipped[j-1],clipped[j],floor,glass);
+    }
+    function raster(a,b,d,floor,glass) {
       if (p[a+1]>p[b+1]) [a,b]=[b,a];
       if (p[b+1]>p[d+1]) [b,d]=[d,b];
       if (p[a+1]>p[b+1]) [a,b]=[b,a];
       const top=Math.max(0,Math.ceil(p[a+1])),bottom=Math.min(h,Math.ceil(p[d+1]));
-      if (top>=bottom) continue;
+      if (top>=bottom) return;
       const dx=p[b]-p[a],dy=p[b+1]-p[a+1],ex=p[d]-p[a],ey=p[d+1]-p[a+1];
       const det=dx*ey-ex*dy;
-      if (Math.abs(det)<1e-7) continue;
+      if (Math.abs(det)<1e-7) return;
       const du=ey/det,dv=-dy/det;
       for (let y=top;y<bottom;y++) {
         const Y=y-p[a+1];
         const long=p[a]+ex*(Y/ey);
         const short=y<p[b+1]?p[a]+dx*(Y/dy):p[b]+(ex-dx)*((Y-dy)/(ey-dy));
         const left=Math.max(0,Math.ceil(Math.min(long,short)));
-        const right=Math.min(w,Math.ceil(Math.max(long,short)));
+        const rowEnd=Math.min(w,Math.ceil(Math.max(long,short)));
         let u=((left-p[a])*ey-Y*ex)/det, v=(Y*dx-(left-p[a])*dy)/det;
-        for (let x=left;x<right;x++,u+=du,v+=dv) {
+        for (let x=left;x<rowEnd;x++,u+=du,v+=dv) {
           const n=y*w+x, t=1-u-v;
           const z=t*p[a+2]+u*p[b+2]+v*p[d+2];
           if (z<=depth[n]) continue;
@@ -892,8 +957,13 @@ function softwareRenderer({xyz,rgb,floorStart,glassStart,floorMap}) {
           }
           depth[n]=z;
           if (floor) {
-            const tx=t*xyz[a]+u*xyz[b]+v*xyz[d]-floorMap.originX;
-            const tz=t*xyz[a+2]+u*xyz[b+2]+v*xyz[d+2]-floorMap.originZ;
+            // Recover the floor point from the pixel ray and reciprocal depth.
+            const tx=(perspective
+              ? view.x+(((x-w/2)*right[0]+(h/2-y)*up[0])/focal-back[0])/z
+              : t*xyz[a]+u*xyz[b]+v*xyz[d])-floorMap.originX;
+            const tz=(perspective
+              ? view.z+(((x-w/2)*right[2]+(h/2-y)*up[2])/focal-back[2])/z
+              : t*xyz[a+2]+u*xyz[b+2]+v*xyz[d])-floorMap.originZ;
             const index=4*(Math.floor(tz*floorMap.density)*floorMap.width+Math.floor(tx*floorMap.density));
             data[j]=floorMap.data[index];
             data[j+1]=floorMap.data[index+1];
@@ -933,6 +1003,10 @@ function paint(interactive=false) {
 }
 
 function sync() {
+  if (overhead) {
+    byId('hint').textContent='Drag to look around';
+    return;
+  }
   byId('scale').value=Math.round(100*view.zoom);
   byId('percent').textContent=byId('scale').value+'%';
   byId('heading').value=Math.round(view.angle);
@@ -944,6 +1018,7 @@ function sync() {
   byId('hint').textContent=view.mode==='rotate'
     ? 'Drag to rotate · Click furniture for controls'
     : 'Drag to pan · Scroll to zoom · Click furniture to rotate · Shift-drag to move';
+  byId('hint').textContent+=' · Double-click the floor to stand there';
   if (!furnitureTools.hidden) positionFurnitureTools();
 }
 function requestDraw() {
@@ -988,14 +1063,16 @@ function offset(x,y) {
   return [x-bounds.left-bounds.width/2,y-bounds.top-bounds.height/2];
 }
 
-// Resolve the nearest opaque triangle under the pointer using the same
-// orthographic projection as both renderers. Walls can occlude furniture.
-function pickFurniture(x,y,wallTarget=false) {
+// Only a nearest visible floor triangle may start a room view. Include
+// glazing for floor picks so a click on a window cannot pass through it.
+function pickPlan(x,y,wallTarget=false,floorOnly=false) {
   const [px,py]=offset(x,y);
   const {right,up,back}=axes(), k=units();
-  const {xyz,floorStart,glassStart}=mesh;
+  const {xyz,floorStart,glassStart,ceilingStart}=mesh;
+  if (floorOnly && back[1]<=0) return null;
+  const end=floorOnly?ceilingStart:glassStart;
   let closest=-Infinity, hit=null;
-  for (let i=0;i<glassStart;i+=9) {
+  for (let i=0;i<end;i+=9) {
     const ax=xyz[i]-view.x, ay=xyz[i+1]-view.y, az=xyz[i+2]-view.z;
     const bx=xyz[i+3]-xyz[i], by=xyz[i+4]-xyz[i+1], bz=xyz[i+5]-xyz[i+2];
     const cx=xyz[i+6]-xyz[i], cy=xyz[i+7]-xyz[i+1], cz=xyz[i+8]-xyz[i+2];
@@ -1010,6 +1087,11 @@ function pickFurniture(x,y,wallTarget=false) {
     const depth=(ax+a*bx+b*cx)*back[0]+(ay+a*by+b*cy)*back[1]+(az+a*bz+b*cz)*back[2];
     if (depth>closest) {
       closest=depth;
+      if (floorOnly) {
+        hit=i>=floorStart && i<glassStart
+          ? {x:xyz[i]+a*bx+b*cx,z:xyz[i+2]+a*bz+b*cz} : null;
+        continue;
+      }
       hit=furniture.find(item=>i>=item.start && i<item.start+item.local.length) ?? null;
       if (wallTarget && !hit) {
         const alongX=wallTarget.along==='x';
@@ -1022,6 +1104,11 @@ function pickFurniture(x,y,wallTarget=false) {
       }
     }
   }
+  // A slanted view can expose floor underneath a seat or desk.
+  if (floorOnly && hit && floorItems.some(item=>{
+    const {hx,hz}=footprint(item);
+    return Math.abs(hit.x-item.x)<hx && Math.abs(hit.z-item.z)<hz;
+  })) return null;
   return hit;
 }
 
@@ -1056,7 +1143,10 @@ byId('turnFurniture').onclick=()=>{
   requestDraw();
 };
 window.addEventListener('keydown',event=>{
-  if (event.key==='Escape') furnitureTools.hidden=true;
+  if (event.key==='Escape') {
+    if (overhead) leaveRoom();
+    else furnitureTools.hidden=true;
+  }
 });
 function dragFurniture(dx,dy) {
   if (selected.wall) {
@@ -1075,8 +1165,36 @@ function dragFurniture(dx,dy) {
            selected.z+(dx*right[2]+depth*right[0])/k);
 }
 
+function enterRoom(point) {
+  overhead={...view};
+  contacts.clear();
+  furnitureTools.hidden=true;
+  Object.assign(view,{x:point.x,y:170*cm,z:point.z,tilt:8});
+  document.body.classList.add('in-room');
+  canvas.dataset.action=action='look';
+  canvas.focus({preventScroll:true});
+  requestDraw();
+}
+function leaveRoom() {
+  if (!overhead) return;
+  contacts.clear();
+  Object.assign(view,overhead);
+  overhead=null;
+  document.body.classList.remove('in-room');
+  canvas.dataset.action=action=view.mode;
+  canvas.focus({preventScroll:true});
+  requestDraw();
+}
+byId('leaveRoom').onclick=leaveRoom;
+canvas.addEventListener('dblclick',event=>{
+  if (overhead || event.button!==0 || event.shiftKey || contacts.size) return;
+  const point=pickPlan(event.clientX,event.clientY,false,true);
+  if (point) enterRoom(point);
+});
+
 canvas.addEventListener('wheel',event=>{
   event.preventDefault();
+  if (overhead) return;
   const unit=event.deltaMode===1?20:event.deltaMode===2?canvas.clientHeight:1;
   const delta=Math.max(-350,Math.min(350,event.deltaY*unit));
   zoomTo(view.zoom*Math.exp(-delta*.0018),...offset(event.clientX,event.clientY));
@@ -1088,8 +1206,14 @@ canvas.addEventListener('pointerdown',event=>{
   if (contacts.size>=2) return;
   event.preventDefault();
   const x=event.clientX,y=event.clientY;
+  if (overhead) {
+    if (contacts.size || event.button!==0) return;
+    contacts.set(event.pointerId,{x,y});
+    if (event.isTrusted) canvas.setPointerCapture(event.pointerId);
+    return;
+  }
   const targetWall=event.shiftKey && !furnitureTools.hidden && selected?.wall;
-  const piece=!contacts.size && event.button!==2 && pickFurniture(x,y,targetWall);
+  const piece=!contacts.size && event.button!==2 && pickPlan(x,y,targetWall);
   if (piece?.wallPoint!==undefined) {
     hangFrame(selected,piece.y,piece.wallPoint);
     saveLayout();
@@ -1113,6 +1237,15 @@ window.addEventListener('pointermove',event=>{
   if (!previous) return;
   const x=event.clientX, y=event.clientY;
   const dx=x-previous.x,dy=y-previous.y;
+  if (overhead) {
+    const degrees=roomFov/canvas.clientHeight;
+    spin(dx*degrees);
+    view.tilt=Math.max(-88,Math.min(88,view.tilt-dy*degrees));
+    previous.x=x;
+    previous.y=y;
+    requestDraw();
+    return;
+  }
   if (previous.piece) {
     if (Math.hypot(dx,dy)<4) return;
     if (event.shiftKey) action='furniture';
@@ -1142,6 +1275,10 @@ window.addEventListener('pointermove',event=>{
 function finish(event) {
   const point=contacts.get(event.pointerId);
   if (!point) return;
+  if (overhead) {
+    contacts.delete(event.pointerId);
+    return;
+  }
   saveLayout();
   if (event.type==='pointerup' && (point.piece || action==='furniture')) showFurnitureTools();
   contacts.delete(event.pointerId);
@@ -1273,10 +1410,35 @@ function checkViewer() {
     focusTV();
     drag(24,-16,true);
     assert(selected===tv && tv.x<originalTV.x && tv.y>originalTV.y && tv.z===tvWall.z,'TV drag failed');
-    notice.textContent='Passed · Pan, rotation, zoom, furniture and frame controls · '+(gpu?'Three.js':'offline renderer');
+    function doubleClickCenter() {
+      const {x,y}=target(canvas);
+      canvas.dispatchEvent(new MouseEvent('dblclick',{clientX:x,clientY:y,bubbles:true}));
+    }
+    Object.assign(view,{x:bed.x,y:0,z:bed.z,tilt:90,angle:42,zoom:2});
+    doubleClickCenter();
+    assert(!overhead,'Bed opened room view');
+    Object.assign(view,{x:365,z:400});
+    doubleClickCenter();
+    assert(!overhead,'Wall opened room view');
+    Object.assign(view,{x:457,z:443,tilt:72,angle:25});
+    const previousView={...view};
+    // MouseEvent truncates fractional client coordinates on odd-sized canvases.
+    const pixelTolerance=2/units();
+    doubleClickCenter();
+    assert(overhead && view.y===170*cm && Math.hypot(view.x-457,view.z-443)<pixelTolerance,
+      'Floor pick failed at '+[view.x,view.y,view.z].join(', '));
+    const standing={...view};
+    last=sample();
+    drag(100,50);
+    assert(view.x===standing.x && view.z===standing.z && view.angle!==standing.angle && view.tilt!==standing.tilt,'Room look failed');
+    changed('Room view did not turn');
+    window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+    assert(!overhead && Object.keys(view).every(key=>previousView[key]===view[key]),'Escape failed');
+    notice.textContent='Passed · Room view, pan, rotation, zoom, furniture and frame controls · '+(gpu?'Three.js':'offline renderer');
   } catch (error) {
     notice.textContent='Check failed · '+error.message;
   } finally {
+    leaveRoom();
     hangFrame(tv,originalTV.y,originalTV.x,originalTV.turn);
     place(sofa,originalSofa.x,originalSofa.z,originalSofa.turn);
     hangFrame(bedroomFrame,originalBedroom.y,originalBedroom.x,originalBedroom.turn);
