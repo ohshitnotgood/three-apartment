@@ -8,5 +8,6 @@ const assetIds = {
   "nibe-chair.glb": "3acc6c55-6d36-46cb-b5ec-5b46eb4f16e9",
   "tv-60.glb": "d6fc5973-92fc-4234-aa20-f29a2185a2fb",
   "lack-shelf.glb": "74ce50a1-c339-49db-9abd-87f42ef74fec",
-  "nissedal-mirror.glb": "ed898569-fd53-4d8f-ae74-0985537d9baf"
+  "nissedal-mirror.glb": "ed898569-fd53-4d8f-ae74-0985537d9baf",
+  "yllevad-grid.glb": "e14aba01-1cec-412f-84d8-3ad1b71fefa7"
 };

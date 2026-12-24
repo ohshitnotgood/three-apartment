@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 OBJECTS = ROOT / "assets" / "objects"
 LAYOUT = ROOT / "layout.json"
 CATALOG = OBJECTS / "assets.js"
-SCRIPTS = {"assets.js", "alhult-dining.js", "nibe-chair.js", "kivik-sofa.js"}
+SCRIPTS = {"assets.js", "alhult-dining.js", "nibe-chair.js", "kivik-sofa.js", "yllevad-grid.js"}
 PREFIX = "const assetIds = "
 
 
@@ -31,7 +31,7 @@ def register_assets():
 
 MODELS = register_assets()
 WALL_ASSETS = {MODELS[name] for name in (
-    "lack-shelf.glb", "lindbyn-mirror.glb", "nissedal-mirror.glb", "tv-60.glb", "fiskbo-frame.glb"
+    "lack-shelf.glb", "lindbyn-mirror.glb", "nissedal-mirror.glb", "tv-60.glb", "fiskbo-frame.glb", "yllevad-grid.glb"
 )}
 ADDRESS = ("0.0.0.0", int(os.environ.get("PORT") or 8000))
 HOST = f"{ADDRESS[0]}:{ADDRESS[1]}"
