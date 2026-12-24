@@ -239,17 +239,11 @@ const cm=metre/100;
 const bed={id:'811a181c-6924-4a06-b54b-63cc339ce324',asset:assetIds['new-york-bed.glb'],name:'Bed',width:140,length:160,height:75,x:(379+572)/2,z:772.5+160*cm/2,turn:0};
 const monitorUnit=27*2.54/Math.hypot(16,9);
 const monitorWidth=16*monitorUnit, monitorHeight=9*monitorUnit;
-const desk={id:'87c105c2-5da5-4e54-89ee-30da9bdfaeb2',asset:assetIds['alex-desk.glb'],name:'Desk',width:120,length:80,height:108+monitorHeight/2+.6,turn:0};
+// The combined footprint is centred 25 cm in front of the tabletop centre.
+const deskOffset=25, chairOffset=-30;
+const desk={id:'87c105c2-5da5-4e54-89ee-30da9bdfaeb2',asset:assetIds['alex-nibe.glb'],name:'ALEX desk + NIBE chair',width:120,length:130,height:126,turn:0};
 desk.x=571.2-desk.width*cm/2;
 desk.z=926.2-desk.length*cm/2;
-const chair={id:'9bf7362b-5e52-487c-87c1-393c1b5fdf9c',asset:assetIds['nibe-chair.glb'],name:'NIBE chair',width:70,length:70,height:126,turn:0};
-function faceDesk() {
-  const gap=(desk.length/2+chair.length/2+5)*cm;
-  chair.turn=desk.turn;
-  chair.x=desk.x+[0,1,0,-1][desk.turn]*gap;
-  chair.z=desk.z+[-1,0,1,0][desk.turn]*gap;
-}
-faceDesk();
 const furnitureTools=byId('furnitureTools');
 let selected=null, furnitureRevision=0;
 const checking=new URLSearchParams(location.search).has('check');
@@ -284,7 +278,7 @@ const gallery={id:'3b3cc0bf-e319-4430-8b47-be1c4d083803',asset:assetIds['yllevad
 const wallItems=[...frames,tv,mirror,closetMirror,shelf,gallery];
 const sofa={id:'bae5e276-a78c-4d48-893f-4e8875c3e94b',asset:assetIds['kivik-sofa.glb'],name:'KIVIK sofa',width:228,length:95,height:83,x:493,z:369,turn:0};
 const dining={id:'45bcee90-62cf-4b28-a034-24b16f6c9988',asset:assetIds['alhult-dining.glb'],name:'ÅLHULT dining set',width:120,length:150,height:94,x:434,z:470,turn:1};
-const floorItems=[bed,desk,chair,sofa,dining];
+const floorItems=[bed,desk,sofa,dining];
 const furniture=[...floorItems,...wallItems];
 const fileLayout=JSON.parse(byId('savedLayout').textContent);
 const storageKey='apartment-1502:layout:v1';
@@ -309,7 +303,10 @@ function restoreLayout() {
     }
   }
   for (const [id,pose] of Object.entries(layout)) {
-    const source=templates.get(pose.asset ?? assetIds[id.split('#')[0]]);
+    // Older offline layouts use the tabletop centre as the desk anchor.
+    const asset=pose.asset ?? assetIds[id.split('#')[0]];
+    const oldDesk=asset===assetIds['alex-desk.glb'];
+    const source=oldDesk?desk:templates.get(asset);
     if (!source) continue;
     const item=legacy ? (id.includes('#')?bedroomFrame:source) : originals.get(id) ?? {...source,id};
     if (item.asset!==source.asset) continue;
@@ -321,6 +318,10 @@ function restoreLayout() {
     if (item.wall && Number.isFinite(y)) item.y=y;
     if (Number.isFinite(x) && Number.isFinite(z) && [0,90,180,270].includes(rotation)) {
       Object.assign(item,{x,z,turn:rotation/90});
+      if (oldDesk) {
+        item.x+=[0,1,0,-1][item.turn]*deskOffset*cm;
+        item.z+=[-1,0,1,0][item.turn]*deskOffset*cm;
+      }
       if (!originals.has(item.id)) copies.push(item);
     }
   }
@@ -885,7 +886,7 @@ function buildPlan() {
 
   // Desk parts use centimetres measured from the front left corner.
   function buildDesk() {
-    const {width,length:depth}=desk;
+    const width=desk.width, depth=80;
     const x=-width*cm/2, z=-depth*cm/2;
     const point=(u,y,v)=>[x+u*cm,y*cm,z+v*cm];
     function part(u,v,y,w,d,h,color) {
@@ -937,6 +938,11 @@ function buildPlan() {
     }
     colors.push(...monitor.rgb);
   }
+  for (let i=desk.start+2;i<positions.length;i+=3) positions[i]+=deskOffset*cm;
+  const chair=buildNibe();
+  for (let i=0;i<chair.xyz.length;i+=3)
+    positions.push(chair.xyz[i]*cm,chair.xyz[i+1]*cm,(chair.xyz[i+2]+chairOffset)*cm);
+  for (const value of chair.rgb) colors.push(value);
   desk.local=positions.slice(desk.start);
 
   function addFurniture(item,model) {
@@ -950,7 +956,6 @@ function buildPlan() {
     for (const value of model.rgb) colors.push(value);
   }
   addFurniture(bed,buildBed(bed.width,bed.length));
-  addFurniture(chair,buildNibe());
   addFurniture(sofa,buildKivik());
   addFurniture(dining,buildAlhult());
   addFurniture(tv,buildWallModel(tv));
@@ -2174,7 +2179,7 @@ function checkViewer() {
     const counts=[furniture.length,floorItems.length,wallItems.length];
     try {
       assert(wallItems.every(item=>wallSurfaces.get(item.wall.key)===item.wall),'Wall registration failed');
-      Object.assign(view,{x:chair.x,y:chair.height*cm,z:chair.z,angle:42,tilt:90,zoom:3});
+      Object.assign(view,{x:desk.x,y:desk.height*cm,z:desk.z+chairOffset*cm,angle:42,tilt:90,zoom:3});
       drag(0,0);
       assert(byId('deleteWallItem').hidden,'Floor furniture offered deletion');
       target(byId('copyFurniture'));
@@ -2185,12 +2190,12 @@ function checkViewer() {
       target(byId('pasteFurniture'));
       byId('pasteFurniture').click();
       const copy=selected, x=copy.x;
-      assert(copy.asset===chair.asset && copy.id!==chair.id,'Floor copy identity failed');
+      assert(copy.asset===desk.asset && copy.id!==desk.id,'Floor copy identity failed');
       sample();
       drag(18,0,true);
-      assert(selected===copy && copy.x>x,'Pasted chair drag failed');
+      assert(selected===copy && copy.x>x,'Pasted workstation drag failed');
       byId('cutFurniture').click();
-      assert(!pickPlan(target(canvas).x,target(canvas).y),'Cut chair still visible');
+      assert(!pickPlan(target(canvas).x,target(canvas).y),'Cut workstation still visible');
       Object.assign(view,{x:470,z:520});
       drag(0,0);
       byId('pasteFurniture').click();
@@ -2219,7 +2224,7 @@ function checkViewer() {
       drag(24,0,true);
       assert(selected===mounted && mounted.x>beforeDrag && view.x===beforeDrag,'First-person wall drag failed');
       const saved=JSON.parse(serializeLayout());
-      assert(saved[mounted.id].wall===bedroomWall.key && saved[copy.id].asset===chair.asset,'Clipboard serialization failed');
+      assert(saved[mounted.id].wall===bedroomWall.key && saved[copy.id].asset===desk.asset,'Clipboard serialization failed');
       target(byId('deleteWallItem'));
       byId('deleteWallItem').click();
       const remaining=JSON.parse(serializeLayout());
@@ -2228,9 +2233,9 @@ function checkViewer() {
       undoDelete.click();
       assert(JSON.stringify(saved)===serializeLayout(),'Undo did not restore the wall placement');
       Object.assign(view,{x:copy.x,z:copy.z+50,tilt:48});
-      const oldChairX=copy.x;
+      const oldDeskX=copy.x;
       drag(28,0,true);
-      assert(selected===copy && copy.x>oldChairX && view.x===oldChairX,'First-person floor drag failed');
+      assert(selected===copy && copy.x>oldDeskX && view.x===oldDeskX,'First-person floor drag failed');
       byId('copyFurniture').click();
       Object.assign(view,{x:403,z:740,tilt:55});
       drag(0,0);
@@ -2255,7 +2260,7 @@ function checkViewer() {
   const originalTV={...tv}, originalMirror={...mirror};
   const originalSofa={...sofa}, originalDining={...dining};
   const originalFrame={...frame}, originalBedroom={...bedroomFrame};
-  const originalBed={...bed}, originalDesk={...desk}, originalChair={...chair};
+  const originalBed={...bed}, originalDesk={...desk};
   try {
     reset();
     for (const control of document.querySelectorAll('nav button,nav input')) target(control);
@@ -2290,15 +2295,11 @@ function checkViewer() {
     drag(0,45,true);
     assert(bed.z>originalBed.z && view.tilt===90,'Bed drag failed');
     changed('Bed did not move');
-    Object.assign(view,{x:chair.x,y:chair.height*cm,z:chair.z});
+    Object.assign(view,{x:desk.x,y:desk.height*cm,z:desk.z+chairOffset*cm});
     drag(0,0);
-    assert(selected===chair && !furnitureTools.hidden,'Chair selection failed');
-    byId('turnFurniture').click();
-    assert(chair.turn===1,'Chair rotation failed');
-    drag(0,-110,true);
-    assert(chair.z<originalChair.z,'Chair drag failed');
+    assert(selected===desk && !furnitureTools.hidden,'Chair did not select the workstation');
     for (const side of [-1,1]) {
-      Object.assign(view,{x:desk.x+side*30*cm,y:108*cm,z:desk.z+17*cm,angle:222,tilt:40});
+      Object.assign(view,{x:desk.x+side*30*cm,y:108*cm,z:desk.z+(deskOffset+17)*cm,angle:222,tilt:40});
       assert(pickPlan(target(canvas).x,target(canvas).y)===desk,'Monitor is not part of desk');
     }
     Object.assign(view,{x:desk.x,y:desk.height*cm,z:desk.z,angle:42,tilt:90});
@@ -2468,10 +2469,8 @@ function checkViewer() {
     place(sofa,originalSofa.x,originalSofa.z,originalSofa.turn);
     hangFrame(bedroomFrame,originalBedroom.y,originalBedroom.x,originalBedroom.turn);
     hangFrame(frame,originalFrame.y,originalFrame.z,originalFrame.turn);
-    Object.assign(chair,originalChair);
     place(bed,originalBed.x,originalBed.z,originalBed.turn);
     place(desk,originalDesk.x,originalDesk.z,originalDesk.turn);
-    place(chair,chair.x,chair.z);
     reset();
   }
 }
