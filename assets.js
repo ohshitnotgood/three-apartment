@@ -6,5 +6,7 @@ const assetIds = {
   "lindbyn-mirror.glb": "a7ac7300-d2f0-4804-910f-889894ebbcce",
   "new-york-bed.glb": "89fc2a5f-2195-4cb2-8104-e5c6e4c37170",
   "nibe-chair.glb": "3acc6c55-6d36-46cb-b5ec-5b46eb4f16e9",
-  "tv-60.glb": "d6fc5973-92fc-4234-aa20-f29a2185a2fb"
+  "tv-60.glb": "d6fc5973-92fc-4234-aa20-f29a2185a2fb",
+  "lack-shelf.glb": "74ce50a1-c339-49db-9abd-87f42ef74fec",
+  "nissedal-mirror.glb": "ed898569-fd53-4d8f-ae74-0985537d9baf"
 };

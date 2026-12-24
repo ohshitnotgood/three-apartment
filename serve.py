@@ -28,7 +28,9 @@ def register_assets():
 
 
 MODELS = register_assets()
-WALL_ASSETS = {MODELS[name] for name in ("lindbyn-mirror.glb", "tv-60.glb", "fiskbo-frame.glb")}
+WALL_ASSETS = {MODELS[name] for name in (
+    "lack-shelf.glb", "lindbyn-mirror.glb", "nissedal-mirror.glb", "tv-60.glb", "fiskbo-frame.glb"
+)}
 ADDRESS = ("0.0.0.0", int(os.environ.get("PORT") or 8000))
 HOST = f"{ADDRESS[0]}:{ADDRESS[1]}"
 
