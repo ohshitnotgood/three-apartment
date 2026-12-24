@@ -2,7 +2,8 @@
 
 ## GLB assets and placements
 
-- Give every existing and newly added GLB file a stable random UUID v4. Keep the filename-to-UUID mapping in `assets.js`. Running `python3 serve.py` and loading the viewer registers new GLBs in the project root. Commit catalog updates with the assets.
+- Store all GLB files and their associated JavaScript files directly in `assets/objects/`. Keep floor plan PDFs in `assets/floor plan/`.
+- Give every existing and newly added GLB file a stable random UUID v4. Keep the filename-to-UUID mapping in `assets/objects/assets.js`. Running `python3 serve.py` and loading the viewer registers new GLBs in `assets/objects/`. Commit catalog updates with the assets.
 - Generate UUIDs locally using operating system randomness or browser Web Crypto. No JavaScript UUID dependency is needed. Generate an asset ID only when registering a new asset. Preserve it across reloads, edits and file renames.
 - Give each placed object a separate UUID v4, including multiple placements of the same GLB. Key `layout.json` by placement UUID and reference the asset UUID in each entry. Preserve position, rotation, and the supporting wall and mounting height for wall objects.
 - Keep the viewer geometry and the GLB in sync. Register any new furniture type with its dimensions, geometry and floor or wall placement rules.

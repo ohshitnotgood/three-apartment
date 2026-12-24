@@ -5,19 +5,21 @@ import os
 import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parent
+OBJECTS = ROOT / "assets" / "objects"
 LAYOUT = ROOT / "layout.json"
-CATALOG = ROOT / "assets.js"
+CATALOG = OBJECTS / "assets.js"
+SCRIPTS = {"assets.js", "alhult-dining.js", "nibe-chair.js", "kivik-sofa.js"}
 PREFIX = "const assetIds = "
 
 
 def register_assets():
     # Use a plain script so opening index.html directly works offline too.
     assets = json.loads(CATALOG.read_text().removeprefix(PREFIX).rstrip(";\n"))
-    files = sorted(path.name for path in ROOT.glob("*.glb") if path.is_file())
+    files = sorted(path.name for path in OBJECTS.glob("*.glb") if path.is_file())
     missing = [name for name in files if name not in assets]
     if missing:
         assets.update({name: str(uuid4()) for name in missing})
@@ -65,7 +67,9 @@ def validate(layout):
 
 class Viewer(BaseHTTPRequestHandler):
     def do_GET(self):
-        path = urlsplit(self.path).path
+        path = unquote(urlsplit(self.path).path)
+        # Keep old root-level asset URLs working.
+        filename = path.removeprefix("/assets/objects/").removeprefix("/")
         if path in ("/", "/index.html", "/apartment.html"):
             # Discover new project files when the viewer is reloaded.
             MODELS.update(register_assets())
@@ -78,12 +82,18 @@ class Viewer(BaseHTTPRequestHandler):
                 return self.send_error(500, "Check layout.json before editing the layout")
             data = page.replace('id="savedLayout">null', 'id="savedLayout">' + json.dumps(layout)).encode()
             mime = "text/html; charset=utf-8"
-        elif path in ("/assets.js", "/alhult-dining.js", "/nibe-chair.js", "/kivik-sofa.js"):
-            data = (ROOT / path[1:]).read_bytes()
+        elif filename in SCRIPTS:
+            data = (OBJECTS / filename).read_bytes()
             mime = "text/javascript"
-        elif path[1:] in MODELS or path == "/layout.json":
+        elif path == "/layout.json":
+            data = LAYOUT.read_bytes()
+            mime = "application/json"
+        elif path == "/assets/floor plan/floor-plan.pdf":
             data = (ROOT / path[1:]).read_bytes()
-            mime = "application/json" if path == "/layout.json" else "model/gltf-binary"
+            mime = "application/pdf"
+        elif filename in MODELS:
+            data = (OBJECTS / filename).read_bytes()
+            mime = "model/gltf-binary"
         else:
             return self.send_error(404)
         self.send_response(200)
