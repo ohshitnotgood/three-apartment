@@ -18,6 +18,7 @@ canvas { display:block; width:100%; height:100%; min-width:0; min-height:0; touc
   user-select:none }
 canvas:active { cursor:grabbing }
 canvas[data-action="rotate"] { cursor:move }
+.in-room canvas { cursor:crosshair }
 canvas[data-action="furniture"] { cursor:grabbing }
 #pasteTools, #furnitureTools { position:fixed; z-index:2; background:var(--paper); border:1px solid #193f3b40;
   border-radius:16px; padding:9px 12px; font-size:13px; max-width:calc(100vw - 16px) }
@@ -538,7 +539,10 @@ function buildPlan() {
     positions.push(...a,...b,...c,...a,...c,...d);
     for (let i=0; i<6; i++) colors.push(...color);
   }
+  // Track obstacles at walking height. Open door thresholds bridge floor tiles.
+  const solids=[], thresholds=[];
   function block(x,z,w,d,h,hex,y=0,r=0) {
+    if (y<eyeHeight && y+h>10*cm) solids.push([x,z,x+w,z+d]);
     const ring = [];
     const steps = r ? 5 : 1;
     for (let corner=0; corner<4; corner++) {
@@ -583,6 +587,7 @@ function buildPlan() {
   ];
   // Uniform finishes with a small difference between perpendicular faces.
   function partition(x,z,X,Z,low=-1,high=wallHeight) {
+    if (low<eyeHeight) solids.push([x,z,X,Z]);
     const along=rgb(plaster,.93), across=rgb(plaster,.84);
     face([x,high,z],[X,high,z],[X,high,Z],[x,high,Z],rgb(0xfffdf8));
     if (low>0) face([x,low,z],[X,low,z],[X,low,Z],[x,low,Z],across);
@@ -643,6 +648,7 @@ function buildPlan() {
   }
   function doorway(x,z,length,depth,vertical=false,entrance=false) {
     const {piece,fill}=opening(x,z,length,depth,vertical);
+    if (!entrance) thresholds.push([x,z,x+(vertical?depth:length),z+(vertical?length:depth)]);
     fill(doorHeight,wallHeight);
     for (const u of [0,length-1.3]) piece(u,0,1.3,depth,0,doorHeight,trim);
     piece(0,0,length,depth,doorHeight-1.5,1.5,trim);
@@ -761,6 +767,10 @@ function buildPlan() {
   panes.push([[518,1,652],[561,1,652],[561,97,652],[518,97,652]]);
   disc(526,620,3,.3,nickel,.8);
 
+  // Movable pieces below use their live footprints, including pasted copies.
+  const obstacles=solids.slice();
+  for (const [a,,c] of panes) obstacles.push([a[0],a[2],c[0],c[2]]);
+
   // Desk parts use centimetres measured from the front left corner.
   function buildDesk() {
     const {width,length:depth}=desk;
@@ -851,7 +861,8 @@ function buildPlan() {
     if (type!==2) face([x,wallHeight,z],[X,wallHeight,z],[X,wallHeight,Z],[x,wallHeight,Z],rgb(0xfaf8f2));
   }
   const floorMap=makeFloor(surfaces);
-  return {xyz:new Float32Array(positions),rgb:new Float32Array(colors),floorStart,glassStart,ceilingStart,floorMap};
+  return {xyz:new Float32Array(positions),rgb:new Float32Array(colors),
+    floorStart,glassStart,ceilingStart,floorMap,obstacles,floors:[...surfaces,...thresholds]};
 }
 
 // Bake the plan's flooring once. The same texels are used by WebGL and the
@@ -898,6 +909,7 @@ function makeFloor(surfaces) {
   return {width,height,density,originX,originZ,data};
 }
 
+const eyeHeight=170*cm;
 const mesh=buildPlan();
 // Insert additional instances before the fixed floor, glass and ceiling groups.
 // Local geometry is shared, world positions are independent.
@@ -1297,7 +1309,9 @@ function paint(interactive=false) {
 
 function sync() {
   if (overhead) {
-    byId('hint').textContent='Drag to look around';
+    byId('hint').textContent=roomPaused ? 'Click to resume · Esc to exit' : mouseLocked
+      ? 'WASD to walk · Move the mouse to look · Esc to exit'
+      : 'WASD to walk · Click to capture the mouse or drag on touch';
     return;
   }
   byId('scale').value=Math.round(100*view.zoom);
@@ -1319,10 +1333,12 @@ function sync() {
 function requestDraw() {
   sync();
   clearTimeout(refine);
-  if (!pending) pending=requestAnimationFrame(()=>{
+  if (!pending) pending=requestAnimationFrame(function render(now){
     pending=0;
+    if (held.size) advanceWalk(now);
     paint(true);
-    if (!gpu) refine=setTimeout(()=>paint(),160);
+    if (held.size) pending=requestAnimationFrame(render);
+    else if (!gpu) refine=setTimeout(()=>paint(),160);
   });
 }
 
@@ -1532,15 +1548,6 @@ byId('turnFurniture').onclick=()=>{
   showFurnitureTools();
   requestDraw();
 };
-window.addEventListener('keydown',event=>{
-  if (event.key==='Escape') {
-    if (overhead) leaveRoom();
-    else {
-      clearClipboard();
-      furnitureTools.hidden=true;
-    }
-  }
-});
 function dragFurniture(dx,dy) {
   if (selected.wall) {
     const {right,up}=axes(), k=units();
@@ -1558,12 +1565,136 @@ function dragFurniture(dx,dy) {
            selected.z+(dx*right[2]+depth*right[0])/k);
 }
 
+const walkKeys=new Set(['w','a','s','d']), held=new Set();
+let lastStep=0;
+window.addEventListener('keydown',event=>{
+  const key=event.key.toLowerCase();
+  if (overhead && walkKeys.has(key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    if (roomPaused) return;
+    event.preventDefault();
+    if (!event.repeat && !held.has(key)) {
+      if (held.size) advanceWalk(performance.now());
+      else lastStep=performance.now();
+      held.add(key);
+      requestDraw();
+    }
+    return;
+  }
+  if (event.key==='Escape') {
+    if (overhead) leaveRoom();
+    else {
+      clearClipboard();
+      furnitureTools.hidden=true;
+    }
+  }
+});
+window.addEventListener('keyup',event=>{
+  const key=event.key.toLowerCase();
+  if (held.has(key)) {
+    advanceWalk(performance.now());
+    held.delete(key);
+    requestDraw();
+  }
+});
+
+function advanceWalk(now) {
+  const dt=Math.max(0,Math.min(.1,(now-lastStep)/1000));
+  lastStep=Math.max(now,lastStep);
+  const forward=held.has('w')-held.has('s'), side=held.has('d')-held.has('a');
+  if (!forward && !side) return;
+  // The horizontal right vector stays level even when looking up or down.
+  const {right}=axes(), distance=1.5*metre*dt/Math.hypot(forward,side);
+  const dx=(forward*right[2]+side*right[0])*distance;
+  const dz=(side*right[2]-forward*right[0])*distance;
+  const radius=15*cm;
+  // Resolve axes independently so a diagonal approach slides along the wall.
+  // A user who entered close to a surface can always step away from it.
+  function move(axis,delta) {
+    if (!delta) return;
+    const x=view.x,z=view.z,alongX=axis==='x';
+    const u=alongX?x:z, v=alongX?z:x;
+    let step=delta;
+    function limit(left,top,right,bottom) {
+      const lo=alongX?left:top, hi=alongX?right:bottom;
+      const min=alongX?top:left, max=alongX?bottom:right;
+      if (v<=min-radius || v>=max+radius) return;
+      if (step>0 && u<=lo) step=Math.min(step,Math.max(0,lo-radius-u));
+      if (step<0 && u>=hi) step=Math.max(step,Math.min(0,hi+radius-u));
+    }
+    for (const rect of mesh.obstacles) limit(...rect);
+    for (const item of floorItems) {
+      if (clipboard?.cut && clipboard.source===item) continue;
+      const {hx,hz}=footprint(item);
+      limit(item.x-hx,item.z-hz,item.x+hx,item.z+hz);
+    }
+    const X=alongX?x+step:x, Z=alongX?z:z+step;
+    if (mesh.floors.some(([a,b,c,d])=>X>=a && X<=c && Z>=b && Z<=d)) view[axis]+=step;
+  }
+  move('x',dx);
+  move('z',dz);
+}
+
+// Locked mouse events carry relative motion even at the screen edges.
+// Touch and pen continue to use captured drags on hybrid devices.
+let mouseLocked=false, roomPaused=false, lastMouse=null, entryPointer='mouse';
+// Tab switches and focus changes can release pointer lock without an exit request.
+function pauseRoom() {
+  if (!overhead) return;
+  roomPaused=true;
+  held.clear();
+  contacts.clear();
+  lastMouse=null;
+  if (document.pointerLockElement===canvas) document.exitPointerLock();
+  sync();
+}
+document.addEventListener('visibilitychange',()=>{ if (document.hidden) pauseRoom(); });
+async function captureMouse() {
+  if (!canvas.requestPointerLock || document.pointerLockElement===canvas) return;
+  try {
+    await canvas.requestPointerLock();
+  } catch {
+    // The browser may deny capture, especially just after Escape.
+    // Keep unlocked mouse-look available and allow another click to retry.
+  }
+}
+document.addEventListener('pointerlockchange',()=>{
+  const wasLocked=mouseLocked;
+  mouseLocked=document.pointerLockElement===canvas;
+  lastMouse=null;
+  if (mouseLocked && !overhead) document.exitPointerLock();
+  else if (wasLocked && !mouseLocked && overhead) pauseRoom();
+  else sync();
+});
+function lookAround(yaw,pitch) {
+  spin(yaw);
+  view.tilt=Math.max(-88,Math.min(88,view.tilt+pitch));
+  // Walking already schedules the next frame, which reads the latest heading.
+  if (!pending) requestDraw();
+}
+function mouseLook(dx,dy) {
+  const sensitivity=.15;
+  if (dx || dy) lookAround(-dx*sensitivity,dy*sensitivity);
+}
+document.addEventListener('mousemove',event=>{
+  if (overhead && !roomPaused && document.pointerLockElement===canvas)
+    mouseLook(event.movementX,event.movementY);
+});
+canvas.addEventListener('pointermove',event=>{
+  if (!overhead || roomPaused || document.pointerLockElement || event.pointerType!=='mouse' || contacts.size) return;
+  const x=event.clientX, y=event.clientY;
+  if (lastMouse) mouseLook(x-lastMouse.x,y-lastMouse.y);
+  lastMouse={x,y};
+});
+canvas.addEventListener('pointerleave',event=>{
+  if (event.pointerType==='mouse') lastMouse=null;
+});
+
 function enterRoom(point) {
   pasteTools.hidden=true;
   overhead={...view};
   contacts.clear();
   furnitureTools.hidden=true;
-  Object.assign(view,{x:point.x,y:170*cm,z:point.z,tilt:8});
+  Object.assign(view,{x:point.x,y:eyeHeight,z:point.z,tilt:8});
   document.body.classList.add('in-room');
   canvas.dataset.action=action='look';
   canvas.focus({preventScroll:true});
@@ -1571,7 +1702,11 @@ function enterRoom(point) {
 }
 function leaveRoom() {
   if (!overhead) return;
+  roomPaused=false;
+  if (document.pointerLockElement===canvas) document.exitPointerLock();
+  lastMouse=null;
   contacts.clear();
+  held.clear();
   Object.assign(view,overhead);
   overhead=null;
   document.body.classList.remove('in-room');
@@ -1583,7 +1718,13 @@ byId('leaveRoom').onclick=leaveRoom;
 canvas.addEventListener('dblclick',event=>{
   if (overhead || event.button!==0 || event.shiftKey || contacts.size) return;
   const point=pickPlan(event.clientX,event.clientY,false,true);
-  if (point) enterRoom(point);
+  if (point) {
+    enterRoom(point);
+    if (entryPointer==='mouse' && !event.sourceCapabilities?.firesTouchEvents) {
+      lastMouse={x:event.clientX,y:event.clientY};
+      if (event.isTrusted) captureMouse();
+    }
+  }
 });
 
 canvas.addEventListener('wheel',event=>{
@@ -1602,10 +1743,21 @@ canvas.addEventListener('pointerdown',event=>{
   const x=event.clientX,y=event.clientY;
   if (overhead) {
     if (contacts.size || event.button!==0) return;
+    if (roomPaused) {
+      roomPaused=false;
+      canvas.focus({preventScroll:true});
+      sync();
+    }
+    if (event.pointerType==='mouse') {
+      if (event.isTrusted) captureMouse();
+      return;
+    }
+    lastMouse=null;
     contacts.set(event.pointerId,{x,y});
-    if (event.isTrusted) canvas.setPointerCapture(event.pointerId);
+    if (event.isTrusted && !document.pointerLockElement) canvas.setPointerCapture(event.pointerId);
     return;
   }
+  entryPointer=event.pointerType;
   const targetWall=event.shiftKey && !furnitureTools.hidden && selected?.wall;
   pasteTools.hidden=true;
   destination=null;
@@ -1635,12 +1787,12 @@ window.addEventListener('pointermove',event=>{
   const x=event.clientX, y=event.clientY;
   const dx=x-previous.x,dy=y-previous.y;
   if (overhead) {
+    // Pointer lock can freeze absolute coordinates for touch and pen too.
     const degrees=roomFov/canvas.clientHeight;
-    spin(dx*degrees);
-    view.tilt=Math.max(-88,Math.min(88,view.tilt-dy*degrees));
+    if (document.pointerLockElement===canvas) lookAround(event.movementX*degrees,-event.movementY*degrees);
+    else lookAround(dx*degrees,-dy*degrees);
     previous.x=x;
     previous.y=y;
-    requestDraw();
     return;
   }
   if (previous.surface) {
@@ -1690,7 +1842,14 @@ function finish(event) {
 window.addEventListener('pointerup',finish,true);
 window.addEventListener('pointercancel',finish,true);
 canvas.addEventListener('lostpointercapture',finish);
-window.addEventListener('blur',()=>{saveLayout(); contacts.clear(); canvas.dataset.action=view.mode});
+window.addEventListener('blur',()=>{
+  saveLayout();
+  if (overhead) pauseRoom();
+  else {
+    contacts.clear();
+    canvas.dataset.action=view.mode;
+  }
+});
 window.addEventListener('pagehide',saveLayout);
 window.addEventListener('resize',requestDraw);
 
@@ -1708,11 +1867,11 @@ function checkViewer() {
     assert(hit===element,'Cannot reach '+element.id+' at its centre');
     return {x,y};
   }
-  function drag(dx,dy,shiftKey=false) {
+  function drag(dx,dy,shiftKey=false,pointerType='mouse') {
     const {x,y}=target(canvas);
     for (const [type,end] of [['pointerdown',false],['pointermove',true],['pointerup',true]]) {
       canvas.dispatchEvent(new PointerEvent(type,{
-        bubbles:true, pointerId:7, pointerType:'mouse', shiftKey,
+        bubbles:true, pointerId:7, pointerType, shiftKey,
         clientX:x+(end?dx:0), clientY:y+(end?dy:0)
       }));
     }
@@ -1893,18 +2052,66 @@ function checkViewer() {
     const previousView={...view};
     // MouseEvent truncates fractional client coordinates on odd-sized canvases.
     const pixelTolerance=2/units();
+    const cursor=target(canvas);
     doubleClickCenter();
     assert(overhead && view.y===170*cm && Math.hypot(view.x-555,view.z-425)<pixelTolerance,
       'Floor pick failed at '+[view.x,view.y,view.z].join(', '));
     const standing={...view};
     last=sample();
-    drag(100,50);
-    assert(view.x===standing.x && view.z===standing.z && view.angle!==standing.angle && view.tilt!==standing.tilt,'Room look failed');
-    changed('Room view did not turn');
+    canvas.dispatchEvent(new PointerEvent('pointermove',{pointerType:'mouse',
+      clientX:cursor.x+60,clientY:cursor.y+60}));
+    assert(view.x===standing.x && view.z===standing.z &&
+      Math.abs(view.angle-standing.angle+9)<1 && Math.abs(view.tilt-standing.tilt-9)<1,'Mouse look failed');
+    changed('Mouse hover did not turn the view');
+    const mouseView={...view};
+    drag(100,50,false,'touch');
+    assert(view.angle>mouseView.angle && view.tilt<mouseView.tilt,'Touch look failed');
+    changed('Touch drag did not turn the view');
+    const key=(key,type='keydown')=>window.dispatchEvent(new KeyboardEvent(type,{key}));
+    const steps=count=>{ for (let i=0;i<count;i++) advanceWalk(lastStep+100); };
+    Object.assign(view,{x:641,z:750,angle:.74/radians,tilt:70});
+    key('s');
+    steps(14);
+    key('s','keyup');
+    assert(view.z>840 && view.y===standing.y && !held.size,'Walking through bedroom and closet doors failed');
+    key('w'); key('D');
+    const corner={...view};
+    steps(1);
+    assert(view.x>corner.x && view.z<corner.z &&
+      Math.abs(Math.hypot(view.x-corner.x,view.z-corner.z)-.15*metre)<1e-5,'Diagonal speed failed');
+    key('D','keyup'); key('w','keyup');
+    Object.assign(view,{x:641,z:750,angle:.74/radians,tilt:0});
+    key('w');
+    mouseLook(600,50);
+    steps(1);
+    assert(view.x>648 && Math.abs(view.z-750)<.01 && view.tilt===7.5,'Mouse turn while walking failed');
+    key('w','keyup');
+    Object.assign(view,{x:641,z:807,angle:.74/radians-90});
+    key('w');
+    steps(10);
+    assert(view.x>650 && view.x<669,'Walking through wall');
+    key('w','keyup');
+    key('a');
+    steps(1);
+    assert(view.z<807,'Strafe after turning failed');
+    key('a','keyup');
+    Object.assign(view,{x:sofa.x,z:sofa.z+footprint(sofa).hz+20,angle:.74/radians});
+    key('w');
+    steps(5);
+    assert(view.z>sofa.z+footprint(sofa).hz,'Walking through sofa');
+    const paused={...view};
+    window.dispatchEvent(new Event('blur'));
+    key('s');
+    drag(90,30,false,'mouse');
+    assert(overhead && !held.size && !roomPaused && Object.keys(paused).every(k=>view[k]===paused[k]),
+      'Focus loss or resume changed the camera');
+    key('s');
+    steps(1);
+    assert(view.z>paused.z,'Walking did not resume');
     window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
-    assert(!overhead && Object.keys(view).every(key=>previousView[key]===view[key]),'Escape failed');
+    assert(!overhead && !held.size && Object.keys(view).every(key=>previousView[key]===view[key]),'Escape failed');
     checkClipboard();
-    notice.textContent='Passed · Clipboard, room view, pan, rotation, zoom, furniture and frame controls · '+(gpu?'Three.js':'offline renderer');
+    notice.textContent='Passed · WASD, clipboard, room view, pan, rotation, zoom, furniture and frame controls · '+(gpu?'Three.js':'offline renderer');
   } catch (error) {
     notice.textContent='Check failed · '+error.message;
   } finally {
