@@ -1773,7 +1773,7 @@ function dragFurniture(dx,dy) {
 
 const lookKeys=new Set(['arrowleft','arrowright','arrowup','arrowdown']);
 const walkKeys=new Set(['w','a','s','d']), held=new Set();
-let lastStep=0, controlHeld=false;
+let lastStep=0, controlHeld=false, resumeOnRelease=false;
 window.addEventListener('keydown',event=>{
   const key=event.key.toLowerCase();
   controlHeld=event.ctrlKey;
@@ -1796,7 +1796,10 @@ window.addEventListener('keydown',event=>{
   }
   if (event.key==='Escape' && !event.repeat) {
     if (overhead && event.ctrlKey) leaveRoom();
-    else if (overhead) toggleRoomMode(event);
+    else if (overhead) {
+      resumeOnRelease=editingRoom && event.isTrusted;
+      toggleRoomMode(event);
+    }
     else {
       clearClipboard();
       furnitureTools.hidden=true;
@@ -1805,6 +1808,11 @@ window.addEventListener('keydown',event=>{
 });
 window.addEventListener('keyup',event=>{
   controlHeld=event.ctrlKey;
+  // Let the browser finish handling Escape before requesting a new lock.
+  if (event.key==='Escape' && resumeOnRelease) {
+    resumeOnRelease=false;
+    if (overhead && !editingRoom && !roomPaused) captureMouse();
+  }
   const key=event.key.toLowerCase();
   if (held.has(key)) {
     advanceCamera(performance.now());
@@ -1865,7 +1873,7 @@ function editRoom() {
   lastMouse=null;
   document.body.classList.add('editing');
   canvas.dataset.action=action='edit';
-  if (document.pointerLockElement===canvas) document.exitPointerLock();
+  releaseMouse();
   sync();
 }
 function closeRoomTools() {
@@ -1882,7 +1890,7 @@ function toggleRoomMode(event) {
   closeRoomTools();
   canvas.dataset.action=action='look';
   canvas.focus({preventScroll:true});
-  if (event.isTrusted && !event.sourceCapabilities?.firesTouchEvents) captureMouse();
+  if (event.type==='click' && event.isTrusted && !event.sourceCapabilities?.firesTouchEvents) captureMouse();
   sync();
 }
 byId('roomMode').onclick=toggleRoomMode;
@@ -1899,10 +1907,17 @@ function pauseRoom() {
   roomPaused=true;
   contacts.clear();
   lastMouse=null;
-  if (document.pointerLockElement===canvas) document.exitPointerLock();
+  releaseMouse();
   sync();
 }
 document.addEventListener('visibilitychange',()=>{ if (document.hidden) pauseRoom(); });
+function releaseMouse() {
+  resumeOnRelease=false;
+  // The unlock notification can arrive after walking has already resumed.
+  // Only an unsolicited loss of an active lock should count as Escape.
+  mouseLocked=false;
+  if (document.pointerLockElement===canvas) document.exitPointerLock();
+}
 async function captureMouse() {
   if (!canvas.requestPointerLock || document.pointerLockElement===canvas) return;
   try {
@@ -1915,7 +1930,7 @@ document.addEventListener('pointerlockchange',()=>{
   const wasLocked=mouseLocked;
   mouseLocked=document.pointerLockElement===canvas;
   lastMouse=null;
-  if (mouseLocked && (!overhead || editingRoom)) document.exitPointerLock();
+  if (mouseLocked && (!overhead || editingRoom || roomPaused)) releaseMouse();
   // Browsers can consume Escape themselves when releasing pointer lock.
   else if (wasLocked && !mouseLocked && overhead && !editingRoom && !roomPaused) {
     if (document.hidden || !document.hasFocus()) pauseRoom();
@@ -1966,7 +1981,7 @@ function leaveRoom() {
   if (!overhead) return;
   closeRoomTools();
   roomPaused=false;
-  if (document.pointerLockElement===canvas) document.exitPointerLock();
+  releaseMouse();
   lastMouse=null;
   contacts.clear();
   held.clear();
@@ -2412,6 +2427,8 @@ function checkViewer() {
     key('s');
     steps(1);
     assert(view.z>paused.z,'Walking did not resume');
+    // Simulate a lock whose release notification trails both Escape presses.
+    mouseLocked=true;
     window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
     assert(overhead && editingRoom && !held.size,'First Escape did not enable editing');
     const editingPose={...view};
@@ -2426,6 +2443,7 @@ function checkViewer() {
     assert(!held.size && view.x===beforeTurn.x && view.y===beforeTurn.y && view.z===beforeTurn.z &&
       view.angle!==beforeTurn.angle && view.tilt<beforeTurn.tilt,'Arrow look in edit mode failed');
     key('Escape');
+    document.dispatchEvent(new Event('pointerlockchange'));
     assert(overhead && !editingRoom && !held.size && getComputedStyle(canvas).cursor==='none',
       'Escape did not resume walking with a hidden cursor');
     const resumedAngle=view.angle;
