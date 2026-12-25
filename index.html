@@ -143,6 +143,7 @@ body.in-room { grid-template-rows:minmax(0,1fr) auto }
 </footer>
 <div id="notice" role="alert">Waiting for the viewer. JavaScript must be enabled to draw the apartment.</div>
 <script src="./assets/objects/assets.js"></script>
+<script src="./assets/objects/new-york-bed.js"></script>
 <script src="./assets/objects/nibe-chair.js"></script>
 <script src="./assets/objects/alhult-dining.js"></script>
 <script src="./assets/objects/kivik-sofa.js"></script>
@@ -166,77 +167,8 @@ const context = canvas.getContext('2d', {alpha:true});
 const radians = Math.PI / 180;
 const metre=50.6;
 
-// Mio New York, in centimetres. The local origin is the centre of the footprint.
-// The requested footprint replaces the catalogue size. The vertical stack
-// follows Mio's cross-section (19 cm legs, 28 cm base, 21 cm springs, 7 cm pad).
-function buildBed(width, length) {
-  const xyz=[], rgb=[];
-  const fabric=[.75,.755,.765], cotton=[.98,.978,.966], metal=[.82,.83,.84];
-  function vertex(x,y,z,color,brightness) {
-    return [x,y,z,...color.map(v=>v*brightness)];
-  }
-  function triangle(a,b,c) {
-    for (const p of [a,b,c]) {
-      xyz.push(p[0],p[1],p[2]);
-      rgb.push(p[3],p[4],p[5]);
-    }
-  }
-  // Loft successive contours to give the fabric rolled edges and raised welts.
-  function loft(rings) {
-    for (let k=1;k<rings.length;k++) {
-      const lower=rings[k-1],upper=rings[k];
-      for (let i=0;i<lower.length;i++) {
-        const j=(i+1)%lower.length;
-        triangle(lower[i],upper[i],upper[j]);
-        triangle(lower[i],upper[j],lower[j]);
-      }
-    }
-    const bottom=rings[0],top=rings[rings.length-1];
-    for (let i=1;i<bottom.length-1;i++) {
-      triangle(bottom[0],bottom[i],bottom[i+1]);
-      triangle(top[0],top[i+1],top[i]);
-    }
-  }
-  function cushion(base,height,radius,color,welt) {
-    const bevel=Math.min(2.4,height*.22);
-    const profile=[
-      [0,bevel,.64],[.35,bevel*.38,.76],[bevel,.35,.92],
-      [height*.5,0,1],[height-bevel,.35,.98],
-      [height-.8,.5,welt],[height-.48,.16,1],
-      [height-.18,.55,.95],[height,bevel,1]
-    ];
-    // Sewn border around the upper face of the topper.
-    if (color===cotton) profile.push([height,3,1],[height-.18,3.3,.89],[height,3.7,1]);
-    loft(profile.map(([y,inset,shade])=>{
-      const ring=[];
-      for(let corner=0;corner<4;corner++) {
-        const cx=(corner===0 || corner===3?-1:1)*(width/2-radius);
-        const cz=(corner<2?-1:1)*(length/2-radius);
-        for(let i=0;i<=6;i++) {
-          const a=Math.PI+(corner+i/6)*Math.PI/2;
-          const nx=Math.cos(a), nz=Math.sin(a);
-          const light=inset>=3 || y===height ? shade : (.87-.065*nx+.035*nz)*shade;
-          ring.push(vertex(cx+nx*(radius-inset),base+y,cz+nz*(radius-inset),color,light));
-        }
-      }
-      return ring;
-    }));
-  }
-  for(const x of [7-width/2,width/2-7]) for(const z of [7-length/2,length/2-7]) {
-    const profile=[[0,1.35,.32],[.55,1.35,.32],[.55,1.4,1],[18,1.65,1],[18,2.4,.75],[19,2.4,.75]];
-    loft(profile.map(([y,r,shade])=>Array.from({length:16},(_,i)=>{
-      const a=i*Math.PI/8;
-      return vertex(x+r*Math.cos(a),y,z+r*Math.sin(a),metal,shade*(.8+.2*Math.cos(3*a)));
-    })));
-  }
-  cushion(19,28,5,fabric,.84);
-  cushion(47,21,6,fabric,.84);
-  cushion(68,7,6.5,cotton,.72);
-  return {xyz,rgb};
-}
-
 const cm=metre/100;
-const bed={id:'811a181c-6924-4a06-b54b-63cc339ce324',asset:assetIds['new-york-bed.glb'],name:'Bed',width:140,length:160,height:75,x:(379+572)/2,z:772.5+160*cm/2,turn:0};
+const bed={id:'811a181c-6924-4a06-b54b-63cc339ce324',asset:assetIds['new-york-bed.glb'],name:'Bed',mattressWidth:140,width:158,length:160,footOverhang:8,height:95,x:(379+572)/2,z:772.5+160*cm/2,turn:0};
 const monitorUnit=27*2.54/Math.hypot(16,9);
 const monitorWidth=16*monitorUnit, monitorHeight=9*monitorUnit;
 // The combined footprint is centred 25 cm in front of the tabletop centre.
@@ -357,8 +289,12 @@ function warnLayout(message) {
 }
 
 function footprint(item,turn=item.turn) {
-  return {hx:(turn%2?item.length:item.width)*cm/2,
-          hz:(turn%2?item.width:item.length)*cm/2};
+  // Keep the placement origin at the mattress centre when the duvet
+  // extends past the foot. Rotate the offset with the bed.
+  const extra=(item.footOverhang ?? 0)*cm/2;
+  const w=item.width*cm/2, d=item.length*cm/2+extra;
+  return {hx:turn%2?d:w,hz:turn%2?w:d,
+          dx:[0,-extra,0,extra][turn],dz:[extra,0,-extra,0][turn]};
 }
 
 // Usable floor rectangles in plan units. Overlaps allow movement across seams
@@ -395,15 +331,16 @@ function nearestFit(x,z,hx,hz,areas,obstacles) {
 }
 
 function floorFit(item,x,z,turn,drag=false) {
-  const {hx,hz}=footprint(item,turn);
+  const {hx,hz,dx,dz}=footprint(item,turn);
   const obstacles=floorItems.filter(other=>other.id!==item.id).map(other=>{
     const bounds=footprint(other);
-    return [other.x,other.z,bounds.hx,bounds.hz];
+    return [other.x+bounds.dx,other.z+bounds.dz,bounds.hx,bounds.hz];
   });
   const areas=floorAreas.filter(([a,b,c,d])=>drag
     ? item.x>=a && item.x<=c && item.z>=b && item.z<=d
     : x>=a && x<=c && z>=b && z<=d);
-  return nearestFit(x,z,hx,hz,areas,obstacles);
+  const fit=nearestFit(x+dx,z+dz,hx,hz,areas,obstacles);
+  return fit && [fit[0]-dx,fit[1]-dz];
 }
 
 function place(item,x,z,turn=item.turn) {
@@ -606,9 +543,9 @@ function wallFit(item,y,position,turn) {
     const axis=wall.along==='x'?'z':'x';
     for (const other of floorItems) {
       const bounds=footprint(other);
-      const gap=(other[axis]-wall[axis])*(wall.normal??1)-bounds['h'+axis];
+      const gap=(other[axis]+bounds['d'+axis]-wall[axis])*(wall.normal??1)-bounds['h'+axis];
       if (gap>=0 && gap<item.length*cm)
-        obstacles.push([other[wall.along],other.height*cm/2,bounds['h'+wall.along],other.height*cm/2]);
+        obstacles.push([other[wall.along]+bounds['d'+wall.along],other.height*cm/2,bounds['h'+wall.along],other.height*cm/2]);
     }
   }
   return nearestFit(position,y,wall.along==='x'?hx:hz,hy,
@@ -955,7 +892,7 @@ function buildPlan() {
     }
     for (const value of model.rgb) colors.push(value);
   }
-  addFurniture(bed,buildBed(bed.width,bed.length));
+  addFurniture(bed,buildBed(bed.mattressWidth,bed.length));
   addFurniture(sofa,buildKivik());
   addFurniture(dining,buildAlhult());
   addFurniture(tv,buildWallModel(tv));
@@ -1575,8 +1512,8 @@ function pickPlan(x,y,wallTarget=false,floorOnly=false,surfaces=false,grab=null)
   }
   // A slanted view can expose floor underneath a seat or desk.
   if (floorOnly && hit && floorItems.some(item=>{
-    const {hx,hz}=footprint(item);
-    return Math.abs(hit.x-item.x)<hx && Math.abs(hit.z-item.z)<hz;
+    const {hx,hz,dx,dz}=footprint(item);
+    return Math.abs(hit.x-item.x-dx)<hx && Math.abs(hit.z-item.z-dz)<hz;
   })) return null;
   return hit;
 }
@@ -1856,8 +1793,8 @@ function advanceCamera(now) {
     for (const rect of mesh.obstacles) limit(...rect);
     for (const item of floorItems) {
       if (clipboard?.cut && clipboard.source===item) continue;
-      const {hx,hz}=footprint(item);
-      limit(item.x-hx,item.z-hz,item.x+hx,item.z+hz);
+      const {hx,hz,dx,dz}=footprint(item);
+      limit(item.x+dx-hx,item.z+dz-hz,item.x+dx+hx,item.z+dz+hz);
     }
     const X=alongX?x+step:x, Z=alongX?z:z+step;
     if (mesh.floors.some(([a,b,c,d])=>X>=a && X<=c && Z>=b && Z<=d)) view[axis]+=step;
@@ -2295,6 +2232,8 @@ function checkViewer() {
     drag(0,45,true);
     assert(bed.z>originalBed.z && view.tilt===90,'Bed drag failed');
     changed('Bed did not move');
+    // Keep the draped bed out of the workstation rotation and drag tests.
+    setFloorPose(bed,originalBed.x,originalBed.z,originalBed.turn);
     Object.assign(view,{x:desk.x,y:desk.height*cm,z:desk.z+chairOffset*cm});
     drag(0,0);
     assert(selected===desk && !furnitureTools.hidden,'Chair did not select the workstation');

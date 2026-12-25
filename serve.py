@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 OBJECTS = ROOT / "assets" / "objects"
 LAYOUT = ROOT / "layout.json"
 CATALOG = OBJECTS / "assets.js"
-SCRIPTS = {"assets.js", "alhult-dining.js", "nibe-chair.js", "kivik-sofa.js", "yllevad-grid.js"}
+SCRIPTS = {"new-york-bed.js", "assets.js", "alhult-dining.js", "nibe-chair.js", "kivik-sofa.js", "yllevad-grid.js"}
 PREFIX = "const assetIds = "
 
 
